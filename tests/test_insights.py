@@ -103,7 +103,7 @@ def test_captain_vice_matters_when_captain_may_miss():
                              status_row(2, "B Safe", "Y", "MID")])
     res = ins.captain_options(rows, limit=2)
     assert res["captain"] == "A Star" and res["vice"] == "B Safe"
-    assert res["expected_extra_points"] == 8.5            # 6 + (1 - 0.5) * 5
+    assert res["expected_extra_points"] == 7.15           # 6 + (1 - 0.77) * 5: at 50% he plays 77% of the time
 
 
 def test_captain_options_empty():

@@ -230,26 +230,50 @@ def with_fillers(*players):
 
 
 class TestPickCaptains(unittest.TestCase):
-    """Captain and vice by expected bonus E_c + (1 - p_c) * E_v; points already include p_play."""
+    """Captain and vice by expected bonus E_c + (1 - q_c) * E_v. Points already include the chance
+    of playing as production scales them (the fitted factor: 0.61 / 0.77 / 0.91 at FPL's 25 / 50 /
+    75%), and q_c is that same factor (play_probability)."""
 
     def picks(self, xi):
         captain, vice = opt.pick_captains(xi)
         return captain.id, vice.id
 
+    def test_play_probability_is_the_fitted_factor(self):
+        self.assertEqual([round(opt.play_probability(x), 3) for x in (0.0, 0.25, 0.5, 0.75, 1.0)],
+                         [0.0, 0.61, 0.77, 0.91, 1.0])
+        self.assertAlmostEqual(opt.play_probability(0.6), 0.77 + 0.4 * (0.91 - 0.77))
+        self.assertEqual(opt.play_probability(1.5), 1.0)
+
     def test_flagged_star_captained_with_nailed_vice(self):
-        star = Candidate("Flagged star", "MID", "A", 0.75 * 8.0, p_play=0.75)   # 8.0 if he plays
+        star = Candidate("Flagged star", "MID", "A", 0.91 * 8.0, p_play=0.75)   # 8.0 if he plays
         nailed = Candidate("Nailed", "FWD", "B", 6.5)
         self.assertEqual(self.picks(with_fillers(star, nailed)), ("Flagged star", "Nailed"))
-        self.assertAlmostEqual(opt.captain_bonus(star, nailed), 7.625)
-        self.assertAlmostEqual(opt.captain_bonus(nailed, star), 6.5)        # the old pick
+        self.assertAlmostEqual(opt.captain_bonus(star, nailed), 7.28 + 0.09 * 6.5)
+        self.assertAlmostEqual(opt.captain_bonus(nailed, star), 6.5)
+
+    def test_a_doubt_is_not_counted_twice(self):
+        # 2024-25 GW12: a 75% player at 5.42 beside a fit 6.57. Counting FPL's 25% as the vice's
+        # chance (the old rule) gave the armband to the doubt: 5.42 + 0.25 * 6.57 = 7.06
+        doubt = Candidate("Doubt", "MID", "A", 5.42, p_play=0.75)
+        fit = Candidate("Fit", "MID", "B", 6.57)
+        self.assertEqual(self.picks(with_fillers(doubt, fit)), ("Fit", "Doubt"))
+        self.assertAlmostEqual(opt.captain_bonus(doubt, fit), 5.42 + 0.09 * 6.57)
+        old = opt.CAPTAIN_COVER
+        try:
+            opt.CAPTAIN_COVER = "chance"
+            self.assertEqual(self.picks(with_fillers(doubt, fit)), ("Doubt", "Fit"))
+            self.assertAlmostEqual(opt.captain_bonus(doubt, fit), 5.42 + 0.25 * 6.57)
+        finally:
+            opt.CAPTAIN_COVER = old
 
     def test_three_way_choice(self):
         a = Candidate("A", "FWD", "A", 7.0)
-        b = Candidate("B", "MID", "B", 0.5 * 8.4, p_play=0.5)
-        d = Candidate("D", "MID", "D", 0.75 * 8.0, p_play=0.75)
-        self.assertEqual(self.picks(with_fillers(a, b, d)), ("D", "A"))
-        self.assertAlmostEqual(opt.captain_bonus(d, a), 7.75)
-        self.assertAlmostEqual(opt.captain_bonus(b, a), 7.70)
+        b = Candidate("B", "MID", "B", 0.77 * 8.4, p_play=0.5)
+        d = Candidate("D", "MID", "D", 0.91 * 8.0, p_play=0.75)
+        self.assertEqual(self.picks(with_fillers(a, b, d)), ("B", "D"))           # D's 7.28 covers best
+        self.assertAlmostEqual(opt.captain_bonus(b, d), 0.77 * 8.4 + 0.23 * 0.91 * 8.0)   # 8.14
+        self.assertAlmostEqual(opt.captain_bonus(b, a), 0.77 * 8.4 + 0.23 * 7.0)     # 8.08
+        self.assertAlmostEqual(opt.captain_bonus(d, a), 0.91 * 8.0 + 0.09 * 7.0)     # 7.91
         self.assertAlmostEqual(opt.captain_bonus(a, d), 7.0)
 
     def test_all_nailed_matches_top_two_by_points(self):
@@ -277,10 +301,10 @@ class TestPickCaptains(unittest.TestCase):
         self.assertEqual(opt.pick_captains([only]), (only, None))
 
     def test_best_squad_uses_the_pair_rule(self):
-        # MID star 4's slot goes to a flagged 8.25 (11.0 if he plays): 8.25 + 0.25 * 9.0 = 10.5
-        # beats MID star 1's 9.0, which the old rule would have captained
+        # MID star 4's slot goes to a 75% player at 10.01 (11.0 if he plays): 10.01 + 0.09 * 9.0
+        # beats MID star 1's 9.0
         pool = [c for c in bench_pool() if c.id != "MID star 4"]
-        pool.append(Candidate("MID flagged", "MID", "H", 0.75 * 11.0, 80, p_play=0.75))
+        pool.append(Candidate("MID flagged", "MID", "H", 0.91 * 11.0, 80, p_play=0.75))
         sel = opt.best_squad(pool)
         self.assertIn("MID flagged", [c.id for c in sel.starters])
         self.assertEqual((sel.captain.id, sel.vice_captain.id), ("MID flagged", "MID star 1"))

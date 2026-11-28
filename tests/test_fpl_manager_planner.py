@@ -388,3 +388,132 @@ def test_pool_keeps_the_squad_the_best_and_cheap_fillers():
     assert {435, 436, 437, 438, 439} <= elements                     # best midfielders
     assert {106, 107} <= elements                                    # cheapest midfielders (4.5m)
     assert sum(p.position == "MID" for p in pool) == 5 + 5 + 2
+
+
+# ------------------------------------------------------------------ plan_options (the LLM-manager experiment)
+
+def options(players, cur=None, chips=(), gameweek=GWS[0], **kwargs):
+    proj = players if isinstance(players, pd.DataFrame) else projections(players)
+    return planner.plan_options(cur or current(), proj, None, gameweek, chips, now=NOW, season="2026-27", **kwargs)
+
+
+def test_plan_options_recommends_what_plan_plays():
+    players = {**SQUAD, **MARKET, 120: ("MID", "A", 45, 9.0), 141: ("FWD", "B", 45, 9.0)}
+    recommended, opts = options(players)
+    assert recommended == "plan"
+    assert opts["plan"].entry == plan(players)
+    for o in opts.values():
+        check_entry(o.entry)
+    # A hit in the best plan: the no-hit plan and the roll are offered too, each worse over the horizon
+    assert opts["plan"].entry["hits"] == 1
+    assert opts["free_only"].entry["hits"] == 0 and len(opts["free_only"].entry["transfers"]) == 1
+    assert opts["roll"].entry["transfers"] == []
+    assert opts["roll"].objective < opts["free_only"].objective < opts["plan"].objective
+
+
+def test_roll_banks_the_free_transfer_and_buys_later():
+    _, opts = options({**SQUAD, **MARKET, 120: ("MID", "A", 45, 4.0)})
+    roll = opts["roll"]
+    assert roll.entry["transfers"] == [] and roll.entry["hits"] == 0
+    assert roll.entry["horizon"][1]["free_transfers"] == 2 and roll.entry["horizon"][1]["transfers"] >= 1
+
+
+def test_plan_options_lists_chip_plans_and_the_rules_choice():
+    players = {**SQUAD, **MARKET}
+    for e in (2, 7, 12, 15):
+        pos, club, price, _ = players[e]
+        players[e] = (pos, club, price, [3.5, 1.0, 1.0, 1.0])
+    players[6] = ("DEF", "D", 45, 4.0)
+    recommended, opts = options(players, chips=ALL_CHIPS)
+    assert recommended == "bboost" == plan(players, chips=ALL_CHIPS)["chip"]
+    assert opts["bboost"].entry == plan(players, chips=ALL_CHIPS)
+    assert opts["plan"].entry["chip"] is None
+    # Nothing to transfer: no roll or no-hit duplicates of the plan
+    assert "roll" not in opts and "free_only" not in opts
+    for key, o in opts.items():
+        check_entry(o.entry)
+        assert o.entry["chip"] == (None if key == "plan" else key)
+        assert key == "plan" or o.objective > opts["plan"].objective
+
+
+# ------------------------------------------------------------------ plan_options (LLM experiment)
+
+def options(players, cur=None, chips=(), gameweek=GWS[0], **kwargs):
+    proj = players if isinstance(players, pd.DataFrame) else projections(players)
+    return planner.plan_options(cur or current(), proj, None, gameweek, chips, now=NOW, season="2026-27", **kwargs)
+
+
+def test_plan_options_match_plan_and_add_the_alternatives():
+    # Two big upgrades: plan() takes one hit; the options add no-hit and roll plans
+    players = {**SQUAD, **MARKET, 120: ("MID", "A", 45, 9.0), 141: ("FWD", "B", 45, 9.0)}
+    recommended, opts = options(players)
+    assert recommended == "plan" and set(opts) == {"plan", "free_only", "roll"}
+    assert opts["plan"].entry == plan(players)
+    assert len(opts["free_only"].entry["transfers"]) == 1 and opts["free_only"].entry["hits"] == 0
+    roll = opts["roll"].entry
+    check_entry(roll)
+    assert roll["transfers"] == [] and roll["hits"] == 0
+    assert roll["horizon"][1]["free_transfers"] == 2             # the free transfer is banked
+    assert opts["roll"].objective < opts["free_only"].objective < opts["plan"].objective
+    for o in opts.values():
+        check_entry(o.entry)
+
+
+def test_plan_options_list_chips_only_when_they_help_unless_asked():
+    # Every chip but the wildcard gains a little here, below what the rules ask for
+    recommended, opts = options({**SQUAD, **MARKET}, chips=ALL_CHIPS)
+    assert recommended == "plan" and "wildcard" not in opts
+    assert all(opts[c].objective > opts["plan"].objective for c in set(opts) - {"plan"})
+    recommended, everything = options({**SQUAD, **MARKET}, chips=ALL_CHIPS, all_chips=True)
+    assert recommended == "plan" and set(everything) == {"plan", *planner.CHIPS}
+    for chip in planner.CHIPS:
+        assert everything[chip].entry["chip"] == chip
+        check_entry(everything[chip].entry)
+
+
+def test_plan_options_recommend_the_rules_chip():
+    players = {**SQUAD, **MARKET}
+    for e in (2, 7, 12, 15):
+        pos, club, price, _ = players[e]
+        players[e] = (pos, club, price, [3.5, 1.0, 1.0, 1.0])
+    players[6] = ("DEF", "D", 45, 4.0)
+    recommended, opts = options(players, chips=ALL_CHIPS)
+    assert recommended == "bboost" and opts["bboost"].entry == plan(players, chips=ALL_CHIPS)
+
+
+
+# ------------------------------------------------------------------ plan_with (the LLM consultant)
+
+def test_plan_with_carries_out_sells_and_buys():
+    players = {**SQUAD, **MARKET, 120: ("MID", "A", 45, 4.0)}
+    # Left alone it sells 12 for 120; told to keep 12 and sell 15 instead, it does
+    assert moves(plan(players)) == [(12, 120)]
+    entry = planner.plan_with(current(), projections(players), None, GWS[0], (), require=[12], forbid=[15],
+                              now=NOW, season="2026-27")
+    check_entry(entry)
+    elements = {p["element"] for p in entry["squad"]}
+    assert 12 in elements and 15 not in elements
+
+
+def test_plan_with_a_forced_chip_and_impossible_orders():
+    players = {**SQUAD, **MARKET}
+    entry = planner.plan_with(current(), projections(players), None, GWS[0], ALL_CHIPS, chip="3xc",
+                              now=NOW, season="2026-27")
+    check_entry(entry)
+    assert entry["chip"] == "3xc"
+    with pytest.raises(ValueError):
+        planner.plan_with(current(), projections(players), None, GWS[0], (), chip="3xc", now=NOW)
+    with pytest.raises(ValueError):
+        planner.plan_with(current(), projections(players), None, GWS[0], (), require=[12], forbid=[12], now=NOW)
+    # Three more Arsenal-sized buys than the club limit allows
+    with pytest.raises(opt.InfeasibleError):
+        planner.plan_with(current(), projections(players), None, GWS[0], (), require=[106, 109], forbid=[],
+                          now=NOW, max_hits=0)
+
+
+def test_the_hit_limit_is_read_at_call_time(monkeypatch):
+    # Replay variants change MAX_HITS_PER_GW for a season; a default bound at import ignored that
+    big = {**SQUAD, **MARKET, 120: ("MID", "A", 45, 9.0), 141: ("FWD", "B", 45, 9.0)}
+    assert plan(big)["hits"] == 1
+    monkeypatch.setattr(planner, "MAX_HITS_PER_GW", 0)
+    assert plan(big)["hits"] == 0

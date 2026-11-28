@@ -1,0 +1,162 @@
+name: Manager LLM experiment
+
+# An LLM (Groq) as the ML manager's decision-maker, scored by the season replay:
+#   scripts/analysis/manager_llm_scopes.py  one decision scope at a time or all of them (armband, XI and
+#                                           bench, chips, transfers, wildcard/free-hit squads); `inplace`
+#                                           scores the XI, bench and armband exactly on the planner's path
+#   scripts/analysis/manager_llm.py         the LLM picks among the optimiser's plans and the armband ("menu")
+# Both play the planner alone on the same path for comparison. Run it from the Actions tab.
+#
+# Needs the GROQ_API_KEY repository secret. Groq's free tier allows about 8,000 tokens a minute and
+# 200,000 a day per model, shared with the live site's assistant when it is the same key: one season
+# path costs roughly 40-80 calls and 100,000-250,000 tokens, so a free key covers about one path a day.
+# A run stopped by the daily limit writes what it has; rerun with resume_run set to its id and the
+# answers it already has are reused for free (artifact llm-cache).
+#
+# The projections come from a Manager replay run's replay-<season> artifacts (kept 14 days), or are
+# rebuilt here when replay_run is empty (training the model, about 25 minutes a season).
+on:
+  workflow_dispatch:
+    inputs:
+      replay_run:
+        description: 'Manager replay run id whose replay-<season> artifacts hold the projections (empty: project here)'
+        default: ''
+      seasons:
+        description: 'Seasons, comma-separated'
+        default: '2024-25'
+      start_gws:
+        description: 'Gameweeks each season is played from, comma-separated (one path each)'
+        default: '1'
+      experiments:
+        description: 'inplace, the scopes variants (llm_armband, llm_lineup, llm_team, llm_chips, llm_plans, llm_transfers, llm_squad, llm_all) and menu (manager_llm.py)'
+        default: 'inplace,llm_chips,llm_transfers,llm_all'
+      gws:
+        description: 'Stop each path after this many gameweeks (empty: the whole season)'
+        default: ''
+      hints:
+        description: "Show the optimiser's suggestions to the LLM (scopes experiments)"
+        type: boolean
+        default: true
+      model:
+        description: 'Groq model'
+        default: 'openai/gpt-oss-120b'
+      effort:
+        description: 'Reasoning effort (high runs out of tokens before writing the JSON)'
+        type: choice
+        options: [medium, low]
+        default: medium
+      tpm:
+        description: "The key's tokens-per-minute limit"
+        default: '8000'
+      resume_run:
+        description: 'An earlier Manager LLM experiment run id whose llm-cache artifact to start from'
+        default: ''
+
+env:
+  REPLAY_RUN: ${{ inputs.replay_run }}
+  SEASONS: ${{ inputs.seasons || '2024-25' }}
+  START_GWS: ${{ inputs.start_gws || '1' }}
+  EXPERIMENTS: ${{ inputs.experiments || 'inplace,llm_chips,llm_transfers,llm_all' }}
+  GWS: ${{ inputs.gws }}
+  HINTS: ${{ inputs.hints == false && '--no-hints' || '' }}
+  MODEL: ${{ inputs.model || 'openai/gpt-oss-120b' }}
+  EFFORT: ${{ inputs.effort || 'medium' }}
+  TPM: ${{ inputs.tpm || '8000' }}
+  RESUME_RUN: ${{ inputs.resume_run }}
+
+jobs:
+  experiment:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    # one job: parallel jobs on one key would only fight over its tokens per minute
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+      - run: pip install pandas numpy scipy xgboost-cpu scikit-learn httpx pyarrow neo4j python-dotenv tqdm
+      - name: Check the Groq key
+        env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+        run: |
+          if [ -z "$GROQ_API_KEY" ]; then
+            echo "::error::Add the GROQ_API_KEY repository secret (Settings > Secrets and variables > Actions)"
+            exit 1
+          fi
+      - name: Earlier answers
+        if: env.RESUME_RUN != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download "$RESUME_RUN" -n llm-cache -D . || echo "::warning::no llm-cache artifact in run $RESUME_RUN"
+      - name: Projections
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          for season in ${SEASONS//,/ }; do
+            if [ -n "$REPLAY_RUN" ]; then
+              gh run download "$REPLAY_RUN" -n "replay-$season" -D .
+            else
+              [ -d data/odds ] || python -m scripts.data.fetch_odds --no-fixtures || echo "::warning::odds fetch incomplete"
+              python -m scripts.analysis.manager_replay project --season "$season" --start-gws "$START_GWS" --out "proj_$season"
+            fi
+          done
+      - name: Experiments
+        env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+        run: |
+          failed=0
+          limit=${GWS:+--gws $GWS}
+          for season in ${SEASONS//,/ }; do
+            for start in ${START_GWS//,/ }; do
+              for exp in ${EXPERIMENTS//,/ }; do
+                echo "::group::$exp $season GW$start"
+                case "$exp" in
+                  inplace)
+                    python -m scripts.analysis.manager_llm_scopes inplace --proj "proj_$season" --start-gw "$start" $limit $HINTS \
+                      --model "$MODEL" --effort "$EFFORT" --tpm "$TPM" --cache llm_scopes_cache.json --out "scopes_inplace_${season}_gw${start}.json" || failed=1 ;;
+                  menu)
+                    python -m scripts.analysis.manager_llm run --proj "proj_$season" --start-gw "$start" \
+                      --model "$MODEL" --effort "$EFFORT" --tpm "$TPM" --cache llm_cache.json --out "menu_${season}_gw${start}.json" || failed=1 ;;
+                  *)
+                    python -m scripts.analysis.manager_llm_scopes run --variant "$exp" --proj "proj_$season" --start-gw "$start" $limit $HINTS \
+                      --model "$MODEL" --effort "$EFFORT" --tpm "$TPM" --cache llm_scopes_cache.json --out "scopes_${exp}_${season}_gw${start}.json" || failed=1 ;;
+                esac
+                echo "::endgroup::"
+              done
+            done
+          done
+          exit $failed
+      - name: Report
+        if: always()
+        run: |
+          if ls scopes_*.json >/dev/null 2>&1; then
+            python -m scripts.analysis.manager_llm_scopes report 'scopes_*.json' --out report_scopes.md
+            cat report_scopes.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if ls menu_*.json >/dev/null 2>&1; then
+            { echo '## Menu (manager_llm.py)'; echo '```'; python -m scripts.analysis.manager_llm report menu_*.json; echo '```'; } > report_menu.md
+            cat report_menu.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: llm-results
+          path: |
+            scopes_*.json
+            menu_*.json
+            report_*.md
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: llm-cache
+          path: |
+            llm_scopes_cache.json
+            llm_cache.json
+          if-no-files-found: ignore
+          retention-days: 30

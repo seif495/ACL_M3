@@ -60,10 +60,12 @@ MAX_HITS_PER_GW = 2        # at most 2 transfers beyond the free ones per gamewe
 TRANSFER_TIEBREAK = 1e-3   # points per transfer: between equal plans, make fewer moves
 # A transfer's projected gain is the difference of two noisy predictions, so the optimizer's curse
 # inflates it. Margins the gain must clear (scripts/analysis/manager_replay.py tunes them): every
-# transfer outside a wildcard or free hit, and each hit on top of its cost. 0 = off. A 1-point
-# transfer margin was ahead in the 12-path replay of 2022-23..2024-25 (+0.70 a gameweek, not
-# reliably) but behind on 2025-26 (-1.34), as were 0.5, 1.5 and 2 (CLAUDE.md, Season replay).
-TRANSFER_MARGIN = 0.0
+# transfer outside a wildcard or free hit, and each hit on top of its cost. 0 = off. Since
+# 2026-11-28 transfers must clear 0.5: on the current planner, 2022-23..2025-26 from GW1/5/9/13
+# (16 paths, CI run 46093235329) it was +252 points, +0.49 a gameweek [-0.53, +1.55], ahead on 13
+# paths and behind on 2 (a 1-point margin was tried and reverted on 2026-10-31; CLAUDE.md, Season
+# replay).
+TRANSFER_MARGIN = 0.5
 HIT_MARGIN = 0.0
 BANK_TIEBREAK = 1e-5       # points per tenth in the bank after the horizon: then keep more money
 RANK_TIEBREAK = 1e-4       # up to this per player per gameweek: then prefer players earlier in the pool's
@@ -300,6 +302,11 @@ class _Milp:
         np.add.at(flat, np.asarray(idx), np.broadcast_to(np.asarray(value, dtype=float), np.shape(idx)))
         self._gain = [flat]
 
+    def set_lb(self, idx: np.ndarray, value: Any) -> None:
+        flat = np.concatenate(self._lb)
+        flat[np.asarray(idx)] = value
+        self._lb = [flat]
+
     def set_ub(self, idx: np.ndarray, value: Any) -> None:
         flat = np.concatenate(self._ub)
         flat[np.asarray(idx)] = value
@@ -360,13 +367,20 @@ class Solution:
 
 def solve_plan(pool: Sequence[PoolPlayer], bank: int, free_transfers: int, rules: Dict[str, int],
                chip: Optional[str] = None, time_limit: float = SOLVE_TIME_LIMIT,
-               max_hits: int = MAX_HITS_PER_GW) -> Solution:
+               max_hits: Optional[int] = None, hold_now: bool = False,
+               require: Iterable[int] = (), forbid: Iterable[int] = ()) -> Solution:
     """The best plan over len(pool[0].points) gameweeks, with `chip` played this gameweek.
+
+    hold_now: no transfers this gameweek (the free transfer is banked); later ones are planned as usual.
+    require / forbid: pool indices that must / must not be in the squad playing this gameweek (the
+    free hit's squad in its week): owned players forbidden are sold, others required are bought.
+    Contradictory or unaffordable ones make the solve infeasible (team_optimizer.InfeasibleError).
 
     wildcard / freehit: this gameweek's transfers are free and unlimited, and the free transfers
     banked are kept (+1 next gameweek, capped). The free hit's squad plays this gameweek only:
     the current squad, bank and prices return next gameweek. bboost: every squad player's points
     count this gameweek. 3xc: the captain's points count three times this gameweek."""
+    max_hits = MAX_HITS_PER_GW if max_hits is None else max_hits   # read at call time (replay variants set it)
     n, horizon = len(pool), len(pool[0].points)
     bank0, ft0 = float(bank), float(free_transfers)
     max_ft, hit_cost, limit = rules["max_free_transfers"], float(rules["hit_cost"]), rules["team_limit"]
@@ -423,6 +437,14 @@ def solve_plan(pool: Sequence[PoolPlayer], bank: int, free_transfers: int, rules
         # squad: x = previous squad + bought - sold; the free hit leaves the squad itself alone
         if t == 0:
             m.add_rows([(x, 1.0), (bi, -1.0), (bo, 1.0)], x0, x0, n)
+            if hold_now and fh is None:
+                m.set_ub(bi, 0.0)
+            now_plays = fh if fh is not None else x
+            req, forb = sorted(set(require)), sorted(set(forbid))
+            if req:
+                m.set_lb(now_plays[req], 1.0)
+            if forb:
+                m.set_ub(now_plays[forb], 0.0)
             if fh is not None:
                 m.set_ub(bi, 0.0)
                 m.set_ub(bo, 0.0)
@@ -708,7 +730,7 @@ def _player_entry(p: PoolPlayer, role: str, bench_order: Optional[int], captain:
 def plan(current: Dict[str, Any], projections: pd.DataFrame, rules: Optional[Dict[str, Any]], gameweek: int,
          chips_available: Any = (), horizon: int = DEFAULT_HORIZON, *, season: Optional[str] = None,
          deadline: Optional[str] = None, now: Optional[datetime] = None, model: Optional[str] = None,
-         time_limit: float = SOLVE_TIME_LIMIT, max_hits: int = MAX_HITS_PER_GW,
+         time_limit: float = SOLVE_TIME_LIMIT, max_hits: Optional[int] = None,
          free_build: bool = False) -> Dict[str, Any]:
     """The planned gwNN.json entry (status "planned") for `gameweek`.
 
@@ -727,18 +749,9 @@ def plan(current: Dict[str, Any], projections: pd.DataFrame, rules: Optional[Dic
     or without a chip) stopped at its time limit with its best plan so far. Raises ValueError for an invalid
     squad or missing projections, team_optimizer.InfeasibleError when no plan fits.
     """
-    rules = _rules(rules)
-    squad = list(current.get("squad") or [])
-    counts = {pos: sum(_position(p.get("position")) == pos for p in squad) for pos in opt.POSITIONS}
-    if len(squad) != sum(opt.SQUAD_SIZE.values()) or counts != opt.SQUAD_SIZE:
-        raise ValueError(f"The current squad must be 2 GK, 5 DEF, 5 MID, 3 FWD; got {counts}")
-    bank = int(current.get("bank") or 0)
-    free_transfers = int(current.get("free_transfers") if current.get("free_transfers") is not None else 1)
-    free_transfers = min(max(free_transfers, 0), rules["max_free_transfers"])
-    gws = horizon_gameweeks(projections, gameweek, horizon)
-    pool = build_pool(current, projections, gws)
-    windows = chip_windows(chips_available, gameweek)
-
+    max_hits = MAX_HITS_PER_GW if max_hits is None else max_hits
+    rules, bank, free_transfers, gws, pool, windows = _setup(current, projections, rules, gameweek,
+                                                             chips_available, horizon)
     if free_build:
         # The first squad (start_squad): any 15 within the budget, chosen for the whole horizon. The
         # wildcard's solve is exactly that; no chip is recorded or spent.
@@ -751,7 +764,115 @@ def plan(current: Dict[str, Any], projections: pd.DataFrame, rules: Optional[Dic
         chip, chip_why = chip_decision(pool, gws, base, options, windows)
         sol = options[chip] if chip else base
     optimal = base.optimal and all(o.optimal for o in options.values())
+    return _entry(pool, gws, sol, chip, chip_why, rules, bank, free_transfers, optimal, season=season,
+                  gameweek=gameweek, deadline=deadline, now=now, model=model)
 
+
+def _setup(current: Dict[str, Any], projections: pd.DataFrame, rules: Optional[Dict[str, Any]], gameweek: int,
+           chips_available: Any, horizon: int):
+    rules = _rules(rules)
+    squad = list(current.get("squad") or [])
+    counts = {pos: sum(_position(p.get("position")) == pos for p in squad) for pos in opt.POSITIONS}
+    if len(squad) != sum(opt.SQUAD_SIZE.values()) or counts != opt.SQUAD_SIZE:
+        raise ValueError(f"The current squad must be 2 GK, 5 DEF, 5 MID, 3 FWD; got {counts}")
+    bank = int(current.get("bank") or 0)
+    free_transfers = int(current.get("free_transfers") if current.get("free_transfers") is not None else 1)
+    free_transfers = min(max(free_transfers, 0), rules["max_free_transfers"])
+    gws = horizon_gameweeks(projections, gameweek, horizon)
+    pool = build_pool(current, projections, gws)
+    return rules, bank, free_transfers, gws, pool, chip_windows(chips_available, gameweek)
+
+
+@dataclass
+class PlanOption:
+    """One of plan_options' alternatives: a valid entry, the solve's discounted horizon objective
+    and the pool it was planned from."""
+    key: str
+    entry: Dict[str, Any]
+    objective: float
+    pool: List[PoolPlayer]
+    gameweeks: List[int]
+    solution: Solution
+
+
+def plan_options(current: Dict[str, Any], projections: pd.DataFrame, rules: Optional[Dict[str, Any]], gameweek: int,
+                 chips_available: Any = (), horizon: int = DEFAULT_HORIZON, *, season: Optional[str] = None,
+                 deadline: Optional[str] = None, now: Optional[datetime] = None, model: Optional[str] = None,
+                 time_limit: float = SOLVE_TIME_LIMIT, max_hits: Optional[int] = None,
+                 all_chips: bool = False) -> Tuple[str, Dict[str, PlanOption]]:
+    """The alternatives behind plan(), each as a ready entry, for a decision made elsewhere (the
+    LLM-manager experiment, scripts/analysis/manager_llm.py): (the key plan() would choose, options).
+
+      plan       the best plan without a chip (plan()'s entry when it plays no chip)
+      free_only  the best plan with no hit this gameweek (when it differs from `plan`)
+      roll       no transfer this gameweek, the free transfer banked (when it differs)
+      <chip>     the best plan with each chip available this gameweek, whatever chip_decision
+                 thinks of it (only those whose solve beats `plan`, unless all_chips)
+
+    Identical plans are listed once. Every entry carries the planner's own armband."""
+    max_hits = MAX_HITS_PER_GW if max_hits is None else max_hits
+    rules, bank, free_transfers, gws, pool, windows = _setup(current, projections, rules, gameweek,
+                                                             chips_available, horizon)
+    base = solve_plan(pool, bank, free_transfers, rules, None, time_limit, max_hits)
+    sols: Dict[str, Tuple[Optional[str], Solution]] = {"plan": (None, base)}
+    if base.hits[0] and max_hits:
+        sols["free_only"] = (None, solve_plan(pool, bank, free_transfers, rules, None, time_limit, 0))
+    if base.bought[0]:
+        sols["roll"] = (None, solve_plan(pool, bank, free_transfers, rules, None, time_limit, max_hits,
+                                         hold_now=True))
+    chip_sols = {chip: solve_plan(pool, bank, free_transfers, rules, chip, time_limit, max_hits)
+                 for chip in CHIPS if chip in windows}
+    for chip, sol in chip_sols.items():
+        if all_chips or sol.objective - base.objective > 1e-6:
+            sols[chip] = (chip, sol)
+    rule_opts = {c: s for c, s in chip_sols.items() if chip_may_play(c, pool, gws, base, windows)}
+    chosen, why = chip_decision(pool, gws, base, rule_opts, windows)
+    out: Dict[str, PlanOption] = {}
+    seen = set()
+    for key, (chip, sol) in sols.items():
+        sig = (chip, tuple(sorted(sol.bought[0])), tuple(sorted(sol.sold[0])), tuple(sorted(sol.starters[0])),
+               tuple(sorted(sol.squads[0])))
+        if sig in seen:
+            continue
+        seen.add(sig)
+        entry = _entry(pool, gws, sol, chip, why if chip == chosen else "", rules, bank, free_transfers, sol.optimal,
+                       season=season, gameweek=gameweek, deadline=deadline, now=now, model=model)
+        out[key] = PlanOption(key, entry, float(sol.objective), pool, list(gws), sol)
+    return (chosen or "plan"), out
+
+
+def plan_with(current: Dict[str, Any], projections: pd.DataFrame, rules: Optional[Dict[str, Any]], gameweek: int,
+              chips_available: Any = (), horizon: int = DEFAULT_HORIZON, *, chip: Optional[str] = None,
+              require: Iterable[int] = (), forbid: Iterable[int] = (), season: Optional[str] = None,
+              deadline: Optional[str] = None, now: Optional[datetime] = None, model: Optional[str] = None,
+              time_limit: float = SOLVE_TIME_LIMIT, max_hits: Optional[int] = None) -> Dict[str, Any]:
+    """The best plan with `chip` played this gameweek (None: no chip) and the players (FPL elements)
+    in `require` / `forbid` in or out of this gameweek's squad: a decision made elsewhere (the
+    LLM consultant in scripts/analysis/manager_llm.py), carried out by the same MILP. Raises
+    ValueError for a chip not available, a player outside the pool or one both required and
+    forbidden, and team_optimizer.InfeasibleError when no plan fits."""
+    max_hits = MAX_HITS_PER_GW if max_hits is None else max_hits
+    rules, bank, free_transfers, gws, pool, windows = _setup(current, projections, rules, gameweek,
+                                                             chips_available, horizon)
+    if chip is not None and chip not in windows:
+        raise ValueError(f"{chip} isn't available in GW{gameweek}")
+    index = {p.element: i for i, p in enumerate(pool)}
+    req, forb = set(int(e) for e in require), set(int(e) for e in forbid)
+    if req & forb:
+        raise ValueError(f"players both required and forbidden: {sorted(req & forb)}")
+    missing = [e for e in req | forb if e not in index]
+    if missing:
+        raise ValueError(f"players outside the pool: {missing}")
+    sol = solve_plan(pool, bank, free_transfers, rules, chip, time_limit, max_hits,
+                     require=[index[e] for e in req], forbid=[index[e] for e in forb])
+    return _entry(pool, gws, sol, chip, "", rules, bank, free_transfers, sol.optimal, season=season,
+                  gameweek=gameweek, deadline=deadline, now=now, model=model)
+
+
+def _entry(pool: Sequence[PoolPlayer], gws: Sequence[int], sol: Solution, chip: Optional[str], chip_why: str,
+           rules: Dict[str, int], bank: int, free_transfers: int, optimal: bool, *, season: Optional[str],
+           gameweek: int, deadline: Optional[str], now: Optional[datetime], model: Optional[str]) -> Dict[str, Any]:
+    """The gwNN.json entry for one solve's plan (its first gameweek)."""
     starters = opt.order_starters(_candidate(pool[i]) for i in sol.starters[0])
     bench = opt.order_bench(_candidate(pool[i]) for i in sol.squads[0] if i not in set(sol.starters[0]))
     captain, vice = opt.pick_captains(starters)

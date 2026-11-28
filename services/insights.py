@@ -147,8 +147,8 @@ def _by_points(rows: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
 
 def captain_options(rows: List[Dict[str, Any]], limit: int = 10) -> Dict[str, Any]:
     """The best captain options by predicted points, and the model's captain and vice from
-    pick_captains over the top candidates (E_c + (1 - p_c) * E_v: the vice counts when the
-    captain may not play)."""
+    pick_captains over the top candidates (E_c + (1 - q_c) * E_v: the vice counts when the
+    captain may not play, q_c the chance of playing his points assume, team_optimizer.play_probability)."""
     ranked = _by_points(r for r in rows if r["predicted_points"] > 0)
     options = ranked[:limit]
     pool = ranked[:max(limit, CAPTAIN_POOL)]

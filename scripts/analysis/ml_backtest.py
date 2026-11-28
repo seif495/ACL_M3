@@ -175,14 +175,15 @@ EFL_TEAM_MINUTES = 46 * 90
 
 
 def _rolling_sum_before_gameweek(frame, key, cols, windows):
-    """Like pm._rolling_before_gameweek, but rolling sums."""
+    """Like pm._rolling_before_gameweek, but rolling sums; a window of None sums all earlier rows."""
     frame = frame.sort_values([key, "kickoff_time"])
     out = pd.DataFrame(index=frame.index)
     shifted = frame.groupby(key, sort=False)[cols].shift(1)
     for w in windows:
-        rolled = shifted.groupby(frame[key], sort=False).rolling(w, min_periods=1).sum()
+        g = shifted.groupby(frame[key], sort=False)
+        rolled = (g.expanding() if w is None else g.rolling(w, min_periods=1)).sum()
         rolled = rolled.reset_index(level=0, drop=True).reindex(frame.index)
-        out[[f"{c}_s{w}" for c in cols]] = rolled[cols].to_numpy()
+        out[[f"{c}_s{'all' if w is None else w}" for c in cols]] = rolled[cols].to_numpy()
     first_in_gw = frame.groupby([key, "season", "GW"], sort=False).cumcount() == 0
     out = out.where(first_in_gw)
     out[["_k", "_s", "_g"]] = frame[[key, "season", "GW"]].to_numpy()
@@ -418,6 +419,31 @@ def code_keyed_features(history: pd.DataFrame, identity: pd.Series) -> pd.DataFr
     return out.merge(free, on="row_id").set_index("row_id")
 
 
+H2H_LEVEL_APPS = 10   # the player's level for h2h: points per appearance over their previous 10 appearances
+H2H_PRIOR = 5.0       # h2h mean shrunk toward 0 as if there were 5 more meetings at the player's level
+
+
+def _head_to_head(df: pd.DataFrame) -> pd.DataFrame:
+    """The player's record against this opponent over their earlier appearances against it:
+    h2h_resid is the mean of (points - the player's level), shrunk toward 0 as if there were
+    H2H_PRIOR more meetings, and h2h_meetings counts the appearances. The level is the player's
+    points per appearance over their previous H2H_LEVEL_APPS appearances, so the very first one
+    doesn't count. Summed over earlier gameweeks only and frozen at the gameweek like
+    pm._rolling_before_gameweek, so neither depends on whether the player plays in the fixture
+    itself. 0 with no earlier meeting, NaN without an opponent. (Ported from the 2026-10-16 branch.)"""
+    apps = df[df["minutes"] > 0]
+    level = pm._rolling_before_gameweek(apps, "name", ["total_points"], (H2H_LEVEL_APPS,))
+    resid = (apps["total_points"] - level[f"total_points_r{H2H_LEVEL_APPS}"]).reindex(df.index)
+    rows = df[df["opponent"].notna()]
+    r = resid.loc[rows.index]
+    frame = rows[["season", "GW", "kickoff_time"]].assign(key=rows["name"] + "|" + rows["opponent"],
+                                                          r=r.fillna(0.0), n=r.notna().astype(float))
+    sums = _rolling_sum_before_gameweek(frame, "key", ["r", "n"], (None,)).reindex(df.index)
+    meetings = sums["n_sall"].fillna(0.0).where(df["opponent"].notna())
+    return pd.DataFrame({"h2h_resid": sums["r_sall"].fillna(0.0) / (meetings + H2H_PRIOR),
+                         "h2h_meetings": meetings}, index=df.index)
+
+
 def add_extra_features(df: pd.DataFrame, transfers: pd.DataFrame = None) -> pd.DataFrame:
     df = df.reset_index(drop=True).copy()
     known = df["minutes"].notna()
@@ -453,6 +479,9 @@ def add_extra_features(df: pd.DataFrame, transfers: pd.DataFrame = None) -> pd.D
 
     # Form that leaves out injuries, suspensions and tournaments (runs of 0-minute matches)
     df = df.join(absence_form(df))
+
+    # The player's record against this opponent
+    df = df.join(_head_to_head(df))
 
     # Previous Championship season: promoted clubs (and their opponents), players new from it
     efl = _efl_team_table()
@@ -490,6 +519,7 @@ G_DC = ["dc_points_r3", "dc_points_r6", "dc_points_r10"]
 G_MGR = ["team_mgr_days", "opp_mgr_days"]
 G_ROT = ["team_rotation_r6"]
 G_EFL_TEAM = ["efl_team_gf_pg", "efl_team_ga_pg", "efl_team_ppg", "opp_efl_gf_pg", "opp_efl_ga_pg", "opp_efl_ppg"]
+G_H2H = ["h2h_resid", "h2h_meetings"]
 G_EFL_PLAYER = ["efl_min_share", "efl_g90", "efl_a90", "efl_sh90", "efl_ppm", "efl_onga90"]
 G_OC_SCHED = oc.SCHEDULE_FEATURES
 G_OC_PLAYER = oc.PLAYER_FEATURES
@@ -521,7 +551,7 @@ SQUADS = True             # run/score --no-squads skips the squad solves
 ENS = -1                  # `seed` of a seed-averaged table in the .gw.parquet files
 EXTRA =G_P90 + G_R10 + G_DC + G_MGR + G_ROT + G_EFL_TEAM + G_EFL_PLAYER + G_OC_SCHED + G_OC_PLAYER + G_OC_STATUS
 EXTRA += G_ABS_FORM + G_ABS_FLAGS + G_ODDS + G_ODDS_CLOSE + G_MATCHUP + G_RATINGS + G_TRANSFERS
-EXTRA += G_SNAP_AVAIL + G_SP + [sn.COP]
+EXTRA += G_SNAP_AVAIL + G_SP + [sn.COP] + G_H2H
 CURRENT_C = [f"{c}__c" for c in CURRENT]     # players keyed by FPL code
 CURRENT_D = [f"{c}__d" for c in CURRENT]     # ... and built from points without DC points
 CODE_COLS = CURRENT_C + CURRENT_D + ["total_points_d", "dc_pts", "dc_hat"]
@@ -687,6 +717,21 @@ VARIANTS = {
     # validation-season picks scored most (_stop_trees)
     "v4_trees05": {"features": V4, "post": "cop_prod", "tree_frac": 0.5},
     "v4_stop_picks": {"features": V4, "post": "cop_prod", "stop": "picks"},
+    # 2026-11-28, at the user's request: every set-aside idea that leaned positive on the pick metrics in
+    # the earlier runs and can be served live, on top of production (v4_trees05): the 10-match window
+    # and DC-points form (r1t20 runs 38669838927), promoted clubs' Championship stats and lineup
+    # rotation and manager-change days (38672459880), head-to-head (38832474476), absence flags
+    # (39638625517), refitting without tree scaling (40575642632). Left out: cup/European matches (no
+    # current-season source), ideas already in v4, and those that leaned negative (set pieces,
+    # recency weighting, tail shrinking, the DC term).
+    "v4_plus": {"features": V4 + G_R10 + G_DC + G_EFL_TEAM + G_ROT + G_MGR + G_ABS_FLAGS + G_H2H,
+                "post": "cop_prod", "tree_frac": 0.5, "scale_trees": False},
+    # ... plus the two training settings that leaned positive (min_child_weight 200; Tweedie objective)
+    "v4_plus_tuned": {"features": V4 + G_R10 + G_DC + G_EFL_TEAM + G_ROT + G_MGR + G_ABS_FLAGS + G_H2H,
+                      "post": "cop_prod", "tree_frac": 0.5, "scale_trees": False,
+                      "params": {**P, "min_child_weight": 200, "objective": "reg:tweedie",
+                                 "tweedie_variance_power": 1.3, "eval_metric": "rmse"},
+                      "clip_target": 0.0},
 }
 
 # Columns a post-prediction hook needs values in (cmd_run checks them like a variant's features)

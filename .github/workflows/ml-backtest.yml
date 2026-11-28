@@ -59,7 +59,7 @@ jobs:
         with:
           python-version: '3.11'
           cache: 'pip'
-      - run: pip install pandas numpy xgboost-cpu scikit-learn httpx pyarrow
+      - run: pip install pandas numpy scipy xgboost-cpu scikit-learn httpx pyarrow neo4j python-dotenv tqdm
       - id: matrix
         run: python -m scripts.analysis.ml_backtest matrix --variants "$VARIANTS" --seeds "$SEEDS" --ref "$REF" --ref-seeds "$REF_SEEDS" >> "$GITHUB_OUTPUT"
       - name: Fetch the current season from the FPL API
@@ -101,7 +101,7 @@ jobs:
         with:
           python-version: '3.11'
           cache: 'pip'
-      - run: pip install pandas numpy xgboost-cpu scikit-learn httpx pyarrow
+      - run: pip install pandas numpy scipy xgboost-cpu scikit-learn httpx pyarrow neo4j python-dotenv tqdm
       - uses: actions/download-artifact@v4
         with:
           name: feats
@@ -127,7 +127,7 @@ jobs:
         with:
           python-version: '3.11'
           cache: 'pip'
-      - run: pip install pandas numpy xgboost-cpu scikit-learn pyarrow
+      - run: pip install pandas numpy scipy xgboost-cpu scikit-learn httpx pyarrow neo4j python-dotenv tqdm
       - uses: actions/download-artifact@v4
         with:
           pattern: chunk-*

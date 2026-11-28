@@ -12,7 +12,8 @@ Team-of-the-week selection: pure functions, no Neo4j or file IO.
                       a little XI value is traded for a much better first substitute.
   pick_captains(xi)   captain and vice-captain by expected captain bonus. FPL doubles the
                       vice when the captain doesn't play, so a flagged player can be the
-                      better captain if a nailed one backs him up (see the function).
+                      better captain if a nailed one backs him up (see the function and
+                      CAPTAIN_COVER).
   apply_auto_subs()   FPL's automatic substitutions, for scoring a squad after the gameweek
                       (services/model_review, scripts/analysis/ml_backtest).
 
@@ -21,6 +22,8 @@ sorted before solving and every ordering ends on the candidate id.
 """
 from dataclasses import dataclass
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+
+from ml.snapshots import DOUBT_POINTS
 
 POSITIONS: Tuple[str, ...] = ("GK", "DEF", "MID", "FWD")
 SQUAD_SIZE: Dict[str, int] = {"GK": 2, "DEF": 5, "MID": 5, "FWD": 3}
@@ -115,22 +118,49 @@ def same_fixture(a: Candidate, b: Candidate) -> bool:
     return a.team == b.team or b.team in a.opponents or a.team in b.opponents
 
 
+# How the armband reads a doubtful captain's chance of playing. "fitted" (since 2026-11-24): the
+# chance his points already assume, ml.snapshots.DOUBT_POINTS (0.61 / 0.77 / 0.91 at FPL's 25 / 50 /
+# 75%), so a player whose points were cut by 9% misses about 9% of the time. "chance": FPL's chance
+# itself, as before. That counted a doubt twice in a flagged captain's favour: his points were cut
+# 9%, yet the vice was credited with stepping in 25% of the time, so a 75% player at 5.4 beat a fit
+# one at 6.6 (5.4 + 0.25 x 6.6 = 7.0). In the 2024-25 replay the ML manager captained a 75% player in
+# 3 gameweeks; each played and scored 2.
+CAPTAIN_COVER = "fitted"
+
+
+def play_probability(chance: float) -> float:
+    """The chance a player plays as the armband counts it (CAPTAIN_COVER), from FPL's chance on a
+    0..1 scale (Candidate.p_play): 0 and 1 unchanged, a doubt the fitted DOUBT_POINTS factor,
+    interpolated between FPL's 25/50/75% steps like ml.snapshots.points_factor."""
+    chance = min(max(float(chance), 0.0), 1.0)
+    if CAPTAIN_COVER == "chance":
+        return chance
+    xs = [0.0] + sorted(DOUBT_POINTS) + [1.0]
+    ys = [0.0] + [DOUBT_POINTS[k] for k in sorted(DOUBT_POINTS)] + [1.0]
+    for (x0, y0), (x1, y1) in zip(zip(xs, ys), zip(xs[1:], ys[1:])):
+        if chance <= x1:
+            return y0 + (y1 - y0) * (chance - x0) / (x1 - x0)
+    return 1.0
+
+
 def captain_bonus(captain: Candidate, vice: Optional[Candidate]) -> float:
     """Expected extra points from the armband: the captain's points count twice, and when
-    he doesn't play (chance 1 - p_play) the vice-captain's do instead. `points` already
-    include each player's chance of playing, so this is E_c + (1 - p_c) * E_v."""
-    return captain.points + (1.0 - captain.p_play) * (vice.points if vice is not None else 0.0)
+    he doesn't play the vice-captain's do instead. `points` already include each player's
+    chance of playing, so this is E_c + (1 - q_c) * E_v, with q_c = play_probability(p_play)."""
+    q = play_probability(captain.p_play)
+    return captain.points + (1.0 - q) * (vice.points if vice is not None else 0.0)
 
 
 def pick_captains(starters: Sequence[Candidate]) -> Tuple[Candidate, Optional[Candidate]]:
     """The (captain, vice) pair with the highest captain_bonus, over every ordered pair
     of starters (110 for an XI).
 
-    A flagged star can beat a nailed player: at 75% to play with 8.0 points when he
-    plays (6.0 expected), backed by a nailed 6.5, he's worth 6.0 + 0.25 * 6.5 = 7.63
-    against the nailed player's 6.5. Ties go to a vice from another fixture (when the
-    vice can matter), then to the usual order: points desc, then id. With every p_play
-    1.0 the vice adds nothing, so this is the top two by points.
+    A flagged player's cover only tips a close call: at FPL's 75% his points are cut to
+    0.91 of normal and he misses 9% of the time (play_probability), so at 6.0 backed by a
+    nailed 6.5 he's worth 6.0 + 0.09 * 6.5 = 6.59 against the nailed player's 6.5, while at
+    5.4 he loses to a nailed 6.6. Ties go to a vice from another fixture (when the vice can
+    matter), then to the usual order: points desc, then id. With every p_play 1.0 the vice
+    adds nothing, so this is the top two by points.
     """
     ranked = sorted(starters, key=_rank_key)
     if not ranked:

@@ -114,6 +114,10 @@ VARIANTS: Dict[str, Dict[str, Any]] = {
     # 2026-11-16: the first squad chosen over the planning horizon (planner.start_squad), not the
     # one-gameweek predicted Team of the Week
     "hstart": {"start": "horizon"},
+    # 2026-11-28: every planner setting that leaned positive in the 12-path runs, together (the chip
+    # model's half of the combination is chip_policy replay --calibrate --set ...)
+    "combo_consts": {"set": {"TRANSFER_MARGIN": 0.5, "FT_END_VALUE": 3.0, "DECAY": 1.0,
+                             "FREE_HIT_MIN_GAIN": 16.0, "MAX_HITS_PER_GW": 0}},
     # 2026-10-31: the chip rules (services/fpl_manager_planner.chip_decision), one threshold at a
     # time each way; late_only plays a chip only when its window forces it
     "tc8": {"set": {"TRIPLE_CAPTAIN_MIN_POINTS": 8.0, "TRIPLE_CAPTAIN_DOUBLE_MIN_POINTS": 6.0}},
@@ -489,8 +493,15 @@ def start_entry(predictions: pd.DataFrame, season: str, gameweek: int, deadline:
 
 
 def play_season(data: Dict[str, Any], variant: str, start_gw: int = 1, rules: fm.Rules = fm.DEFAULT_RULES,
-                time_limit: float = planner.SOLVE_TIME_LIMIT) -> Dict[str, Any]:
-    """One season under `variant` (VARIANTS): {"season", "variant", "total", "gameweeks": [...]}."""
+                time_limit: float = planner.SOLVE_TIME_LIMIT, decide=None, label: Optional[str] = None,
+                start=None) -> Dict[str, Any]:
+    """One season under `variant` (VARIANTS): {"season", "variant", "total", "gameweeks": [...]}.
+
+    decide: replaces planner.plan for every gameweek after the first (same arguments, plus `state`
+    and `actual`, that gameweek's points, which a decider may only use to log what each of its
+    options would have scored); label: the variant's name in the results; start: replaces
+    start_entry for the first squad, called with (predictions, projections, season, gameweek,
+    deadline, rules) for that gameweek and returning the first entry."""
     spec = VARIANTS[variant]
     season = data["season"]
     deadline_of = data["summary"]["deadlines"]
@@ -519,15 +530,22 @@ def play_season(data: Dict[str, Any], variant: str, start_gw: int = 1, rules: fm
             if state is None:
                 state = fm.new_state(season, rules, gw)
                 horizon_start = spec.get("start") == "horizon"
-                entry = start_entry(preds[preds["deadline_gw"] == gw], season, gw, deadline, rules,
-                                    proj[proj["deadline_gw"] == gw].drop(columns="deadline_gw") if horizon_start else None)
+                gw_preds = preds[preds["deadline_gw"] == gw]
+                gw_proj = proj[proj["deadline_gw"] == gw].drop(columns="deadline_gw")
+                if start is not None:
+                    entry = start(gw_preds, gw_proj, season, gw, deadline, rules)
+                else:
+                    entry = start_entry(gw_preds, season, gw, deadline, rules, gw_proj if horizon_start else None)
             else:
                 current = fm.squad_at_prices(state, prices[gw], rules)
                 chips = fm.chip_deadlines(rules, state["chips_used"], gw) if spec.get("chips", True) else {}
                 try:
-                    entry = planner.plan(current, proj[proj["deadline_gw"] == gw].drop(columns="deadline_gw"),
-                                         rules.to_dict(), gw, chips, horizon=spec.get("horizon", HORIZON),
-                                         season=season, deadline=deadline, now=now, time_limit=time_limit)
+                    args = (current, proj[proj["deadline_gw"] == gw].drop(columns="deadline_gw"), rules.to_dict(),
+                            gw, chips)
+                    kwargs = dict(horizon=spec.get("horizon", HORIZON), season=season, deadline=deadline, now=now,
+                                  time_limit=time_limit)
+                    entry = (planner.plan(*args, **kwargs) if decide is None
+                             else decide(*args, state=state, actual=actual.get(gw, {}), **kwargs))
                     entry["season"] = season
                     problems = fm.validate_entry(state, entry, rules, prices[gw])
                 except Exception as exc:  # noqa: BLE001 - a failed plan rolls the team over, as live
@@ -545,9 +563,9 @@ def play_season(data: Dict[str, Any], variant: str, start_gw: int = 1, rules: fm
                         "optimal": entry.get("optimal"), "free_transfers": entry.get("free_transfers"),
                         "bank": entry.get("bank_after"), "team_value": fm.team_value(entry.get("squad") or []),
                         "problems": problems, "seconds": round(time.perf_counter() - started, 1)})
-            log(f"  {variant} {season} GW{gw}: {result['points']} pts (total {total}), "
+            log(f"  {label or variant} {season} GW{gw}: {result['points']} pts (total {total}), "
                 f"{out[-1]['transfers']} transfers, chip {entry.get('chip')}, {out[-1]['seconds']}s")
-    return {"season": season, "variant": variant, "start_gw": start_gw, "model": data["summary"]["model"],
+    return {"season": season, "variant": label or variant, "start_gw": start_gw, "model": data["summary"]["model"],
             "total": total, "gameweeks": out, "seconds": round(time.time() - t0, 1)}
 
 

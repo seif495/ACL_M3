@@ -732,6 +732,14 @@ VARIANTS = {
                       "params": {**P, "min_child_weight": 200, "objective": "reg:tweedie",
                                  "tweedie_variance_power": 1.3, "eval_metric": "rmse"},
                       "clip_target": 0.0},
+    # 2026-11-29: the Tweedie objective alone on top of production (v4_trees05). On v3 (2026-10-22, run
+    # 39777653850, single models) power 1.3 gave top-20 +0.09 [+0.00, +0.18] under refit and leaned
+    # positive elsewhere, before the squad metrics existed; on v4 it was only tried inside v4_plus_tuned.
+    # Log link, trained on points floored at 0, early-stopped on RMSE; powers 1.3 and 1.5
+    "v4_tweedie": {"features": V4, "post": "cop_prod", "tree_frac": 0.5, "clip_target": 0.0,
+                   "params": {**P, "objective": "reg:tweedie", "tweedie_variance_power": 1.3, "eval_metric": "rmse"}},
+    "v4_tweedie15": {"features": V4, "post": "cop_prod", "tree_frac": 0.5, "clip_target": 0.0,
+                     "params": {**P, "objective": "reg:tweedie", "tweedie_variance_power": 1.5, "eval_metric": "rmse"}},
 }
 
 # Columns a post-prediction hook needs values in (cmd_run checks them like a variant's features)

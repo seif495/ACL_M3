@@ -1,0 +1,34 @@
+name: Planner robustness by perturbation
+
+on:
+  push:
+    branches: [exp/robust-solver]
+  workflow_dispatch:
+
+jobs:
+  path:
+    name: ${{ matrix.variant }} ${{ matrix.season }} from GW${{ matrix.start }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [robust20, robust20_hi]
+        season: ['2022-23', '2023-24', '2024-25', '2025-26']
+        start: [1, 5, 9, 13]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+      - run: pip install pandas numpy scipy xgboost-cpu scikit-learn httpx pyarrow neo4j python-dotenv tqdm
+      - run: |
+          python -m scripts.analysis.manager_replay plan --proj .cache/llm_manager/art/proj_${{ matrix.season }} \
+            --variants ${{ matrix.variant }} --start-gws ${{ matrix.start }} \
+            --out ${{ matrix.variant }}_${{ matrix.season }}_gw${{ matrix.start }}.json 2>&1 | grep -v '^INFO' | tail -5
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.variant }}-${{ matrix.season }}-gw${{ matrix.start }}
+          path: ${{ matrix.variant }}_${{ matrix.season }}_gw${{ matrix.start }}.json
+          retention-days: 30

@@ -1,0 +1,633 @@
+{
+  "season": "2025-26",
+  "model": {
+    "version": "v4",
+    "seasons": [
+      "2020-21",
+      "2021-22",
+      "2022-23",
+      "2023-24",
+      "2024-25"
+    ],
+    "best_trees": 105,
+    "n_trees": 65,
+    "members": 5,
+    "rows": 133325
+  },
+  "gameweeks": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19,
+    20,
+    21,
+    22,
+    23,
+    24,
+    25,
+    26,
+    27,
+    28,
+    29,
+    30,
+    31,
+    32,
+    33,
+    34,
+    35,
+    36,
+    37,
+    38
+  ],
+  "horizon": 4,
+  "deadlines": {
+    "1": "2025-08-15T17:30:00+00:00",
+    "2": "2025-08-22T17:30:00+00:00",
+    "3": "2025-08-30T10:00:00+00:00",
+    "4": "2025-09-13T10:00:00+00:00",
+    "5": "2025-09-20T10:00:00+00:00",
+    "6": "2025-09-27T10:00:00+00:00",
+    "7": "2025-10-03T17:30:00+00:00",
+    "8": "2025-10-18T10:00:00+00:00",
+    "9": "2025-10-24T17:30:00+00:00",
+    "10": "2025-11-01T13:30:00+00:00",
+    "11": "2025-11-08T11:00:00+00:00",
+    "12": "2025-11-22T11:00:00+00:00",
+    "13": "2025-11-29T13:30:00+00:00",
+    "14": "2025-12-02T18:00:00+00:00",
+    "15": "2025-12-06T11:00:00+00:00",
+    "16": "2025-12-13T13:30:00+00:00",
+    "17": "2025-12-20T11:00:00+00:00",
+    "18": "2025-12-26T18:30:00+00:00",
+    "19": "2025-12-30T18:00:00+00:00",
+    "20": "2026-01-03T11:00:00+00:00",
+    "21": "2026-01-06T18:30:00+00:00",
+    "22": "2026-01-17T11:00:00+00:00",
+    "23": "2026-01-24T11:00:00+00:00",
+    "24": "2026-01-31T13:30:00+00:00",
+    "25": "2026-02-06T18:30:00+00:00",
+    "26": "2026-02-10T18:00:00+00:00",
+    "27": "2026-02-21T13:30:00+00:00",
+    "28": "2026-02-27T18:30:00+00:00",
+    "29": "2026-03-03T18:00:00+00:00",
+    "30": "2026-03-14T13:30:00+00:00",
+    "31": "2026-03-20T18:30:00+00:00",
+    "32": "2026-04-10T17:30:00+00:00",
+    "33": "2026-04-18T10:00:00+00:00",
+    "34": "2026-04-24T17:30:00+00:00",
+    "35": "2026-05-01T17:30:00+00:00",
+    "36": "2026-05-09T10:00:00+00:00",
+    "37": "2026-05-15T17:30:00+00:00",
+    "38": "2026-05-24T13:30:00+00:00"
+  },
+  "per_gameweek": [
+    {
+      "gameweek": 1,
+      "players": 690,
+      "rows": 690,
+      "flagged": 42,
+      "snapshot": true,
+      "coverage": {
+        "odds": 1.0,
+        "snapshot": 0.968,
+        "transfers": 1.0,
+        "ratings": 1.0
+      },
+      "problems": {}
+    },
+    {
+      "gameweek": 2,
+      "players": 705,
+      "rows": 705,
+      "flagged": 116,
+      "snapshot": true,
+      "coverage": {
+        "odds": 1.0,
+        "snapshot": 0.987,
+        "transfers": 1.0,
+        "ratings": 1.0
+      },
+      "problems": {}
+    },
+    {
+      "gameweek": 3,
+      "players": 712,
+      "rows": 712,
+      "flagged": 142,
+      "snapshot": true,
+      "coverage": {
+        "odds": 1.0,
+        "snapshot": 0.993,
+        "transfers": 1.0,
+        "ratings": 1.0
+      },
+      "problems": {}
+    },
+    {
+      "gameweek": 4,
+      "players": 740,
+      "rows": 740,
+      "flagged": 202,
+      "snapshot": true,
+      "coverage": {
+        "odds": 1.0,
+        "snapshot": 0.995,
+        "transfers": 1.0,
+        "ratings": 1.0
+      },
+      "problems": {}
+    },
+    {
+      "gameweek": 5,
+      "players": 741,
+      "rows": 741,
+      "flagged": 206,
+      "snapshot": true,
+      "coverage": {
+        "odds": 1.0,
+        "snapshot": 0.999,
+        "transfers": 1.0,
+        "ratings": 1.0
+      },
+      "problems": {}
+    },
+    {
+      "gameweek": 6,
+      "players": 742,
+      "rows": 742,
+      "flagged": 236,
+      "snapshot": true,
+      "coverage": {
+        "odds": 1.0,
+        "snapshot": 0.999,
+        "transfers": 1.0,
+        "ratings": 1.0
+      },
+      "problems": {}
+    },
+    {
+      "gameweek": 7,
+      "players": 743,
+      "rows": 743,
+      "flagged": 228,
+      "snapshot": true,
+      "coverage": {
+        "odds": 1.0,
+        "snapshot": 0.999,
+        "transfers": 1.0,
+        "ratings": 1.0
+      },
+      "problems": {}
+    },
+    {
+      "gameweek": 8,
+      "players": 745,
+      "rows": 745,
+      "flagged": 0,
+      "snapshot": false,
+      "coverage": {
+        "odds": 1.0,
+        "snapshot": 0.0,
+        "transfers": 1.0,
+        "ratings": 1.0
+      },
+      "problems": {}
+    },
+    {
+      "gameweek": 9,
+      "players": 746,
+      "rows": 746,
+      "flagged": 238,
+      "snapshot": true,
+      "coverage": {
+        "odds": 1.0,
+        "snapshot": 0.999,
+        "transfers": 1.0,
+        "ratings": 1.0
+      },
+      "problems": {}
+    },
+    {
+      "gameweek": 10,
+      "players": 747,
+      "rows": 747,
+      "flagged": 237,
+      "snapshot": true,
+      "coverage": {
+        "odds": 1.0,
+        "snapshot": 0.999,
+        "transfers": 1.0,
+        "ratings": 1.0
+      },
+      "problems": {}
+    },
+    {
+      "gameweek": 11,
+      "players": 752,
+      "rows": 752,
+      "flagged": 0,
+      "snapshot": false,
+      "coverage": {
+        "odds": 1.0,
+        "snapshot": 0.0,
+        "transfers": 1.0,
+        "ratings": 1.0
+      },
+      "problems": {}
+    },
+    {
+      "gameweek": 12,
+      "players": 755,
+      "rows": 755,
+      "flagged": 0,
+      "snapshot": false,
+      "coverage": {
+        "odds": 1.0,
+        "snapshot": 0.0,
+        "transfers": 1.0,
+        "ratings": 1.0
+      },
+      "problems": {}
+    },
+    {
+      "gameweek": 13,
+      "players": 755,
+      "rows": 755,
+      "flagged": 0,
+      "snapshot": false,
+      "coverage": {
+        "odds": 1.0,
+        "snapshot": 0.0,
+        "transfers": 1.0,
+        "ratings": 1.0
+      },
+      "problems": {}
+    },
+    {
+      "gameweek": 14,
+      "players": 758,
+      "rows": 758,
+      "flagged": 0,
+      "snapshot": false,
+      "coverage": {
+        "odds": 1.0,
+        "snapshot": 0.0,
+        "transfers": 1.0,
+        "ratings": 1.0
+      },
+      "problems": {}
+    },
+    {
+      "gameweek": 15,
+      "players": 759,
+      "rows": 759,
+      "flagged": 0,
+      "snapshot": false,
+      "coverage": {
+        "odds": 1.0,
+        "snapshot": 0.0,
+        "transfers": 1.0,
+        "ratings": 1.0
+      },
+      "problems": {}
+    },
+    {
+      "gameweek": 16,
+      "players": 760,
+      "rows": 760,
+      "flagged": 0,
+      "snapshot": false,
+      "coverage": {
+        "odds": 1.0,
+        "snapshot": 0.0,
+        "transfers": 1.0,
+        "ratings": 1.0
+      },
+      "problems": {}
+    },
+    {
+      "gameweek": 17,
+      "players": 770,
+      "rows": 770,
+      "flagged": 0,
+      "snapshot": false,
+      "coverage": {
+        "odds": 1.0,
+        "snapshot": 0.0,
+        "transfers": 1.0,
+        "ratings": 1.0
+      },
+      "problems": {}
+    },
+    {
+      "gameweek": 18,
+      "players": 775,
+      "rows": 775,
+      "flagged": 0,
+      "snapshot": false,
+      "coverage": {
+        "odds": 1.0,
+        "snapshot": 0.0,
+        "transfers": 1.0,
+        "ratings": 1.0
+      },
+      "problems": {}
+    },
+    {
+      "gameweek": 19,
+      "players": 780,
+      "rows": 780,
+      "flagged": 0,
+      "snapshot": false,
+      "coverage": {
+        "odds": 1.0,
+        "snapshot": 0.0,
+        "transfers": 1.0,
+        "ratings": 1.0
+      },
+      "problems": {}
+    },
+    {
+      "gameweek": 20,
+      "players": 790,
+      "rows": 790,
+      "flagged": 0,
+      "snapshot": false,
+      "coverage": {
+        "odds": 1.0,
+        "snapshot": 0.0,
+        "transfers": 1.0,
+        "ratings": 1.0
+      },
+      "problems": {}
+    },
+    {
+      "gameweek": 21,
+      "players": 795,
+      "rows": 795,
+      "flagged": 0,
+      "snapshot": false,
+      "coverage": {
+        "odds": 1.0,
+        "snapshot": 0.0,
+        "transfers": 1.0,
+        "ratings": 1.0
+      },
+      "problems": {}
+    },
+    {
+      "gameweek": 22,
+      "players": 799,
+      "rows": 799,
+      "flagged": 0,
+      "snapshot": false,
+      "coverage": {
+        "odds": 1.0,
+        "snapshot": 0.0,
+        "transfers": 1.0,
+        "ratings": 1.0
+      },
+      "problems": {}
+    },
+    {
+      "gameweek": 23,
+      "players": 803,
+      "rows": 803,
+      "flagged": 0,
+      "snapshot": false,
+      "coverage": {
+        "odds": 1.0,
+        "snapshot": 0.0,
+        "transfers": 1.0,
+        "ratings": 1.0
+      },
+      "problems": {}
+    },
+    {
+      "gameweek": 24,
+      "players": 811,
+      "rows": 811,
+      "flagged": 0,
+      "snapshot": false,
+      "coverage": {
+        "odds": 1.0,
+        "snapshot": 0.0,
+        "transfers": 1.0,
+        "ratings": 1.0
+      },
+      "problems": {}
+    },
+    {
+      "gameweek": 25,
+      "players": 817,
+      "rows": 817,
+      "flagged": 305,
+      "snapshot": true,
+      "coverage": {
+        "odds": 1.0,
+        "snapshot": 1.0,
+        "transfers": 1.0,
+        "ratings": 1.0
+      },
+      "problems": {}
+    },
+    {
+      "gameweek": 26,
+      "players": 817,
+      "rows": 896,
+      "flagged": 0,
+      "snapshot": false,
+      "coverage": {
+        "odds": 0.912,
+        "snapshot": 0.0,
+        "transfers": 1.0,
+        "ratings": 1.0
+      },
+      "problems": {}
+    },
+    {
+      "gameweek": 27,
+      "players": 818,
+      "rows": 818,
+      "flagged": 0,
+      "snapshot": false,
+      "coverage": {
+        "odds": 1.0,
+        "snapshot": 0.0,
+        "transfers": 1.0,
+        "ratings": 1.0
+      },
+      "problems": {}
+    },
+    {
+      "gameweek": 28,
+      "players": 819,
+      "rows": 819,
+      "flagged": 0,
+      "snapshot": false,
+      "coverage": {
+        "odds": 1.0,
+        "snapshot": 0.0,
+        "transfers": 1.0,
+        "ratings": 1.0
+      },
+      "problems": {}
+    },
+    {
+      "gameweek": 29,
+      "players": 820,
+      "rows": 820,
+      "flagged": 0,
+      "snapshot": false,
+      "coverage": {
+        "odds": 1.0,
+        "snapshot": 0.0,
+        "transfers": 1.0,
+        "ratings": 1.0
+      },
+      "problems": {}
+    },
+    {
+      "gameweek": 30,
+      "players": 822,
+      "rows": 822,
+      "flagged": 309,
+      "snapshot": true,
+      "coverage": {
+        "odds": 1.0,
+        "snapshot": 0.998,
+        "transfers": 1.0,
+        "ratings": 1.0
+      },
+      "problems": {}
+    },
+    {
+      "gameweek": 31,
+      "players": 825,
+      "rows": 664,
+      "flagged": 0,
+      "snapshot": false,
+      "coverage": {
+        "odds": 1.0,
+        "snapshot": 0.0,
+        "transfers": 1.0,
+        "ratings": 1.0
+      },
+      "problems": {}
+    },
+    {
+      "gameweek": 32,
+      "players": 826,
+      "rows": 826,
+      "flagged": 0,
+      "snapshot": false,
+      "coverage": {
+        "odds": 1.0,
+        "snapshot": 0.0,
+        "transfers": 1.0,
+        "ratings": 1.0
+      },
+      "problems": {}
+    },
+    {
+      "gameweek": 33,
+      "players": 829,
+      "rows": 1077,
+      "flagged": 0,
+      "snapshot": false,
+      "coverage": {
+        "odds": 0.77,
+        "snapshot": 0.0,
+        "transfers": 1.0,
+        "ratings": 1.0
+      },
+      "problems": {}
+    },
+    {
+      "gameweek": 34,
+      "players": 830,
+      "rows": 582,
+      "flagged": 0,
+      "snapshot": false,
+      "coverage": {
+        "odds": 1.0,
+        "snapshot": 0.0,
+        "transfers": 1.0,
+        "ratings": 1.0
+      },
+      "problems": {}
+    },
+    {
+      "gameweek": 35,
+      "players": 832,
+      "rows": 832,
+      "flagged": 0,
+      "snapshot": false,
+      "coverage": {
+        "odds": 1.0,
+        "snapshot": 0.0,
+        "transfers": 1.0,
+        "ratings": 1.0
+      },
+      "problems": {}
+    },
+    {
+      "gameweek": 36,
+      "players": 838,
+      "rows": 920,
+      "flagged": 0,
+      "snapshot": false,
+      "coverage": {
+        "odds": 0.911,
+        "snapshot": 0.0,
+        "transfers": 1.0,
+        "ratings": 1.0
+      },
+      "problems": {}
+    },
+    {
+      "gameweek": 37,
+      "players": 840,
+      "rows": 840,
+      "flagged": 0,
+      "snapshot": false,
+      "coverage": {
+        "odds": 0.8,
+        "snapshot": 0.0,
+        "transfers": 1.0,
+        "ratings": 1.0
+      },
+      "problems": {}
+    },
+    {
+      "gameweek": 38,
+      "players": 841,
+      "rows": 841,
+      "flagged": 0,
+      "snapshot": false,
+      "coverage": {
+        "odds": 1.0,
+        "snapshot": 0.0,
+        "transfers": 1.0,
+        "ratings": 1.0
+      },
+      "problems": {}
+    }
+  ],
+  "seconds": 1241.1
+}

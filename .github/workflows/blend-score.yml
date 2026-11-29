@@ -1,0 +1,51 @@
+# Throwaway (exp branch only): scores blends of production (v4_trees05) and the expected-minutes model
+# (v4_mins3) from run 46268717179's saved predictions, without retraining. m50 is the test asked for;
+# m25 / m75 show the shape only (picking a weight from them would fit the test seasons).
+name: Blend score
+on:
+  push:
+    branches: [exp/blend-score]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  score:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+      - run: pip install pandas numpy scipy xgboost-cpu scikit-learn httpx pyarrow neo4j python-dotenv tqdm
+      - uses: actions/download-artifact@v4
+        with:
+          name: chunk-v4_trees05
+          path: chunks
+          run-id: 46268717179
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: chunk-v4_mins3
+          path: chunks
+          run-id: 46268717179
+          github-token: ${{ github.token }}
+      - name: Blend the saved predictions (share of the minutes model)
+        working-directory: chunks
+        run: |
+          for m in 25 50 75; do
+            python ../scripts/analysis/blend_preds.py chunk_v4_trees05 chunk_v4_mins3 v4_trees05 v4_mins3 "$(python -c "print(1 - $m / 100)")" "v4_mix_m$m"
+          done
+          ls -la
+      - run: python -m scripts.analysis.ml_backtest score 'chunks/chunk_*.preds.parquet' --pool --reuse --out res.json
+      - run: python -m scripts.analysis.ml_backtest report res.json --ref v4_trees05 --out report.md
+      - run: cat report.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: report
+          path: |
+            report.md
+            res.json
+            res.gw.parquet
+          retention-days: 14

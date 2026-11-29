@@ -517,3 +517,34 @@ def test_the_hit_limit_is_read_at_call_time(monkeypatch):
     assert plan(big)["hits"] == 1
     monkeypatch.setattr(planner, "MAX_HITS_PER_GW", 0)
     assert plan(big)["hits"] == 0
+
+
+# ------------------------------------------------------------------ robustness by perturbation (ROBUST_SIMS)
+
+def test_robust_voting_without_noise_keeps_the_plan(monkeypatch):
+    players = {**SQUAD, **MARKET, 120: ("MID", "A", 45, 4.0)}
+    plain = plan(players)
+    monkeypatch.setattr(planner, "ROBUST_SIMS", 5)
+    monkeypatch.setattr(planner, "ROBUST_PLAYER_NOISE", 0.0)
+    monkeypatch.setattr(planner, "ROBUST_WEEK_NOISE", 0.0)
+    assert moves(plan(players)) == moves(plain)
+
+
+def test_robust_voting_keeps_a_clear_upgrade_and_is_repeatable(monkeypatch):
+    players = {**SQUAD, **MARKET, 120: ("MID", "A", 45, 9.0)}
+    monkeypatch.setattr(planner, "ROBUST_SIMS", 8)
+    first, second = plan(players), plan(players)
+    check_entry(first)
+    assert moves(first) == [(12, 120)]
+    assert first == second                                   # seeded by gameweek: the same answer every run
+
+
+def test_robust_voting_can_overrule_a_fragile_move(monkeypatch):
+    # Two buys for the same slot, worth almost the same: votes split, and whichever wins is a valid,
+    # fully re-solved plan built around that move
+    players = {**SQUAD, **MARKET, 120: ("MID", "A", 45, 5.0), 121: ("MID", "B", 45, 4.95)}
+    monkeypatch.setattr(planner, "ROBUST_SIMS", 12)
+    monkeypatch.setattr(planner, "ROBUST_PLAYER_NOISE", 0.3)
+    entry = plan(players)
+    check_entry(entry)
+    assert len(entry["transfers"]) == 1 and entry["transfers"][0]["in"]["element"] in (120, 121)

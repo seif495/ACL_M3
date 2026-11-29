@@ -37,6 +37,7 @@ How it decides
 
 Prices and the bank are integers in tenths (1000 = 100.0m).
 """
+import dataclasses
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
@@ -76,6 +77,18 @@ POOL_PER_POSITION = 25     # best players per position by decayed horizon points
 CHEAP_PER_POSITION = 3     # plus the cheapest players with points, per position (bench fillers)
 SOLVE_TIME_LIMIT = 30.0    # seconds per solve; a solve that hits it keeps its best plan so far
 MIP_REL_GAP = 0.0          # solve to optimality (the tie-breaks above then decide between equal plans)
+# Robustness by perturbation (after FPL Review's "sensitivity analysis"): with ROBUST_SIMS > 0 the plan
+# is solved again ROBUST_SIMS times with every player's projections scaled by noise standing for the
+# model's own uncertainty (one lognormal factor per player for the whole horizon, sd ROBUST_PLAYER_NOISE,
+# times one per player-gameweek, sd ROBUST_WEEK_NOISE). Each solve votes for its move this gameweek (who
+# goes out and comes in, or nobody); the move with most votes is played (ties: the better noiseless
+# plan), and the plan is solved once more without noise around it, so the XI, bench, armband and later
+# weeks are optimised as usual. Not on wildcard or free-hit weeks (whole rebuilds), and the chip is
+# decided before it, without noise. Off (0) unless a replay variant sets it.
+ROBUST_SIMS = 0
+ROBUST_PLAYER_NOISE = 0.15
+ROBUST_WEEK_NOISE = 0.05
+ROBUST_SEED = 2026
 # Gameweeks (from this one) whose bench is weighted slot by slot like best_squad (first outfield
 # substitute BENCH_WEIGHTS[0], ...); later ones weight every outfield substitute by their mean,
 # which keeps the MILP smaller
@@ -764,8 +777,51 @@ def plan(current: Dict[str, Any], projections: pd.DataFrame, rules: Optional[Dic
         chip, chip_why = chip_decision(pool, gws, base, options, windows)
         sol = options[chip] if chip else base
     optimal = base.optimal and all(o.optimal for o in options.values())
+    if ROBUST_SIMS > 0 and not free_build and chip not in ("wildcard", "freehit"):
+        sol = robust_solution(pool, bank, free_transfers, rules, chip, sol, gameweek, time_limit, max_hits)
+        optimal = optimal and sol.optimal
     return _entry(pool, gws, sol, chip, chip_why, rules, bank, free_transfers, optimal, season=season,
                   gameweek=gameweek, deadline=deadline, now=now, model=model)
+
+
+def noisy_pool(pool: Sequence[PoolPlayer], rng: np.random.Generator) -> List[PoolPlayer]:
+    """The pool with each player's projections scaled by lognormal noise: one factor per player for
+    the whole horizon (ROBUST_PLAYER_NOISE) times one per player-gameweek (ROBUST_WEEK_NOISE)."""
+    out = []
+    for p in pool:
+        player = np.exp(rng.normal(0.0, ROBUST_PLAYER_NOISE) - ROBUST_PLAYER_NOISE ** 2 / 2)
+        weeks = np.exp(rng.normal(0.0, ROBUST_WEEK_NOISE, size=len(p.points)) - ROBUST_WEEK_NOISE ** 2 / 2)
+        out.append(dataclasses.replace(p, points=tuple(float(x) * player * w for x, w in zip(p.points, weeks))))
+    return out
+
+
+def root_move(sol: Solution) -> Tuple[frozenset, frozenset]:
+    """A plan's move this gameweek: (pool indices sold, pool indices bought)."""
+    return frozenset(sol.sold[0]), frozenset(sol.bought[0])
+
+
+def robust_solution(pool: Sequence[PoolPlayer], bank: int, free_transfers: int, rules: Dict[str, int],
+                    chip: Optional[str], noiseless: Solution, gameweek: int, time_limit: float,
+                    max_hits: Optional[int]) -> Solution:
+    """The plan whose move this gameweek wins most of ROBUST_SIMS noisy solves (see ROBUST_SIMS),
+    solved again without noise with that move fixed. The noiseless plan's own move breaks ties."""
+    rng = np.random.default_rng(ROBUST_SEED + int(gameweek))
+    votes: Dict[Tuple[frozenset, frozenset], int] = {}
+    for _ in range(ROBUST_SIMS):
+        sim = solve_plan(noisy_pool(pool, rng), bank, free_transfers, rules, chip, time_limit, max_hits)
+        move = root_move(sim)
+        votes[move] = votes.get(move, 0) + 1
+    base_move = root_move(noiseless)
+    best = max(votes, key=lambda m: (votes[m], m == base_move))
+    if best == base_move:
+        return noiseless
+    sold, bought = best
+    owned = {i for i, p in enumerate(pool) if p.owned}
+    try:
+        return solve_plan(pool, bank, free_transfers, rules, chip, time_limit, max_hits,
+                          require=(owned - sold) | bought, forbid=sold)
+    except opt.InfeasibleError:
+        return noiseless
 
 
 def _setup(current: Dict[str, Any], projections: pd.DataFrame, rules: Optional[Dict[str, Any]], gameweek: int,

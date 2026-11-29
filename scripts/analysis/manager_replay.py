@@ -114,6 +114,9 @@ VARIANTS: Dict[str, Dict[str, Any]] = {
     # 2026-11-16: the first squad chosen over the planning horizon (planner.start_squad), not the
     # one-gameweek predicted Team of the Week
     "hstart": {"start": "horizon"},
+    # 2026-11-30: robustness by perturbation (planner.ROBUST_SIMS): the move most noisy re-solves agree on
+    "robust20": {"set": {"ROBUST_SIMS": 20}},
+    "robust20_hi": {"set": {"ROBUST_SIMS": 20, "ROBUST_PLAYER_NOISE": 0.25, "ROBUST_WEEK_NOISE": 0.10}},
     # 2026-11-28: every planner setting that leaned positive in the 12-path runs, together (the chip
     # model's half of the combination is chip_policy replay --calibrate --set ...)
     "combo_consts": {"set": {"TRANSFER_MARGIN": 0.5, "FT_END_VALUE": 3.0, "DECAY": 1.0,

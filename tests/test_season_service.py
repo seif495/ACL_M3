@@ -381,6 +381,49 @@ class TestQueryLayer(LiveDirTestCase):
         others = [c for c in selection.starters + selection.bench if c.id != "Doubtful Star"]
         self.assertTrue(all(c.p_play == 1.0 for c in others))       # NaN chance in the CSV: no flag
 
+    def _two_stars(self):
+        self._write_predictions()
+        rows = pd.read_csv(os.path.join(self.tmp.name, "next_gw_predictions.csv")).to_dict("records")
+        rows = [r for r in rows if r["name"] != "Doubtful Star"]
+        # A midfielder predicted a little above a forward: the forward's factor puts him ahead
+        rows.append({**rows[0], "name": "Mid Star", "position": "MID", "team": "Spurs", "predicted_points": 10.2,
+                     "value": 45, "element": 900})
+        rows.append({**rows[0], "name": "Fwd Star", "position": "FWD", "team": "Wolves", "predicted_points": 10.0,
+                     "value": 45, "element": 901})
+        return rows
+
+    def test_position_correction_decides_the_one_week_squad_but_not_what_is_shown(self):
+        rows = self._two_stars()
+        mid, fwd = ss.POSITION_FACTORS["MID"], ss.POSITION_FACTORS["FWD"]
+        self.assertGreater(10.0 * fwd, 10.2 * mid)                    # the case this test is about
+        selection, details = ss.predicted_selection(rows)
+        self.assertEqual(selection.captain.id, "Fwd Star")
+        by_id = {c.id: c for c in selection.starters}
+        self.assertAlmostEqual(by_id["Fwd Star"].points, 10.0 * fwd)
+        self.assertEqual(details["Fwd Star"]["predicted_points"], 10.0)
+        res = ss.build_team_of_the_week(selection, details, "predicted", 4, 100.0)
+        shown = {p["name"]: p["points"] for p in res["starters"]}
+        self.assertEqual((shown["Fwd Star"], shown["Mid Star"]), (10.0, 10.2))     # raw predictions on the page
+        self.assertAlmostEqual(res["total_points"], round(sum(shown.values()) + 10.0, 2))
+
+    def test_position_correction_can_be_turned_off(self):
+        rows = self._two_stars()
+        selection, details = ss.predicted_selection(rows, position_correction=False)
+        self.assertEqual(selection.captain.id, "Mid Star")
+        self.assertTrue(all(c.points == details[c.id]["predicted_points"] for c in selection.starters))
+
+    def test_the_ml_manager_replay_starts_without_the_correction(self):
+        from unittest import mock
+        from scripts.analysis import manager_replay as rp
+        rows = pd.DataFrame(self._two_stars())
+        with mock.patch.object(ss, "predicted_selection", wraps=ss.predicted_selection) as spy:
+            try:
+                rp.start_entry(rows, "2026-27", 4, "2026-08-22T10:00:00Z", rp.fm.DEFAULT_RULES)
+            except Exception:  # noqa: BLE001 - only the call's arguments matter here
+                pass
+        self.assertTrue(spy.called)
+        self.assertIs(spy.call_args.kwargs.get("position_correction"), False)
+
     def test_chance_of_playing(self):
         for status, chance, expected in [("a", None, 1.0), (None, float("nan"), 1.0), ("d", 75, 0.75),
                                          ("D", "50", 0.5), ("d", None, 1.0), ("i", None, 0.0),

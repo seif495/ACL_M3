@@ -556,6 +556,12 @@ CURRENT_C = [f"{c}__c" for c in CURRENT]     # players keyed by FPL code
 CURRENT_D = [f"{c}__d" for c in CURRENT]     # ... and built from points without DC points
 CODE_COLS = CURRENT_C + CURRENT_D + ["total_points_d", "dc_pts", "dc_hat"]
 V4 = [f"{c}__v4" for c in pm.feature_columns("v4")]   # the production model's columns, built by pm
+# 2026-11-30: perfect knowledge of the match's line-up, to bound what pre-deadline team news (press
+# conferences, predicted line-ups, rotation hints) could add. Never knowable at the FPL deadline:
+# line-ups come out about an hour before each kick-off, after every team is locked. Only the
+# v4_oracle_* variants read these. oracle_started: FPL's starts for the match (from 2023-24, NaN
+# before); oracle_played: minutes > 0 (every season; also knows who comes off the bench).
+G_ORACLE = ["oracle_started", "oracle_played"]
 KEEP =["season", "GW", "name", "position", "team", "fixture", "kickoff_time", "total_points", "minutes", "xP",
         "clean_sheets", "xpts"]
 
@@ -602,13 +608,20 @@ def cmd_features(args) -> None:
           f"whose history had several names", flush=True)
     feats["name"] = identity.reindex(feats["row_id"]).to_numpy()   # one name per player in every table
     feats["xpts"] = xpts.reindex(feats["row_id"]).to_numpy()
+    starts = pd.to_numeric(history.set_index("row_id")["starts"], errors="coerce") if "starts" in history \
+        else pd.Series(np.nan, index=history["row_id"])
+    feats["oracle_started"] = starts.reindex(feats["row_id"]).to_numpy()
+    feats["oracle_played"] = (feats["minutes"] > 0).astype(float)
+    print("oracle_started coverage by season: "
+          f"{feats.groupby('season')['oracle_started'].apply(lambda x: round(float(x.notna().mean()), 3)).to_dict()}",
+          flush=True)
     played = feats[feats["minutes"] > 0]
     xp_check = played.groupby("season").apply(lambda g: pd.Series({
         "actual": round(float(g["total_points"].mean()), 3), "xpts": round(float(g["xpts"].mean()), 3),
         "corr": round(float(g["total_points"].corr(g["xpts"])), 3), "missing": round(float(g["xpts"].isna().mean()), 3)}))
     print(f"expected points per played match by season:\n{xp_check.to_string()}", flush=True)
     feats = feats[feats["total_points"].notna()]
-    feats = feats[list(dict.fromkeys(KEEP + CURRENT + EXTRA + SUBSETS + CODE_COLS + V4))].copy()
+    feats = feats[list(dict.fromkeys(KEEP + CURRENT + EXTRA + SUBSETS + CODE_COLS + V4 + G_ORACLE))].copy()
     for c in feats.columns:
         if feats[c].dtype == "float64":
             feats[c] = feats[c].astype("float32")
@@ -717,6 +730,11 @@ VARIANTS = {
     # validation-season picks scored most (_stop_trees)
     "v4_trees05": {"features": V4, "post": "cop_prod", "tree_frac": 0.5},
     "v4_stop_picks": {"features": V4, "post": "cop_prod", "stop": "picks"},
+    # 2026-11-30, at the user's request: the ceiling for team news. Production plus the match's real
+    # line-up (G_ORACLE; impossible at the deadline), with no availability multiplier since the
+    # line-up already says who plays. Score on folds from 2025-26 (starts begin in 2023-24).
+    "v4_oracle_start": {"features": V4 + ["oracle_started"], "tree_frac": 0.5},
+    "v4_oracle_play": {"features": V4 + ["oracle_played"], "tree_frac": 0.5},
     # 2026-11-28, at the user's request: every set-aside idea that leaned positive on the pick metrics in
     # the earlier runs and can be served live, on top of production (v4_trees05): the 10-match window
     # and DC-points form (r1t20 runs 38669838927), promoted clubs' Championship stats and lineup

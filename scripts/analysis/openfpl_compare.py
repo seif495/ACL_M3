@@ -67,32 +67,78 @@ def join_rows(ref: pd.DataFrame, of: pd.DataFrame) -> np.ndarray:
 
 
 def cmd_chunks(a):
+    """Writes chunk_v4_trees05 and one chunk per --variant NAME=PATH into the current directory, on
+    the production rows of --season between --min-gw and --max-gw that every variant has."""
     ref = pd.read_parquet(a.ref + ".preds.parquet")
-    keep = (ref["season"] == a.season) & (ref["GW"] <= a.max_gw)
+    keep = (ref["season"] == a.season) & ref["GW"].between(a.min_gw, a.max_gw)
     ref = ref[keep].reset_index(drop=True)
     pcols = [c for c in ref.columns if c.startswith("pred|v4_trees05|") and c.split("|")[2] in PROTOS]
     base = ref[[c for c in ref.columns if not c.startswith("pred|")]]
     ref = pd.concat([base, ref[pcols]], axis=1)
-    of = pd.read_parquet(a.openfpl)
-    pred = join_rows(ref, of)
-    miss = np.isnan(pred)
-    print(f"{len(ref)} production rows in {a.season} GW1-{a.max_gw}; OpenFPL has {(~miss).sum()} of them")
-    ref, m = ref[~miss].reset_index(drop=True), pd.DataFrame({"openfpl": pred[~miss]})
+    preds = {}
+    for spec in a.variant:
+        name, path = spec.split("=", 1)
+        preds[name] = join_rows(ref, pd.read_parquet(path))
+    miss = np.any([np.isnan(v) for v in preds.values()], axis=0)
+    print(f"{len(ref)} production rows in {a.season} GW{a.min_gw}-{a.max_gw}; "
+          + ", ".join(f"{k} has {(~np.isnan(v)).sum()}" for k, v in preds.items())
+          + f"; scoring the {(~miss).sum()} all have")
+    ref = ref[~miss].reset_index(drop=True)
     ref.to_parquet("chunk_v4_trees05.preds.parquet", index=False)
-    out = ref[[c for c in ref.columns if not c.startswith("pred|")]].copy()
     seeds = sorted({int(c.split("|")[3]) for c in pcols})
-    for proto in PROTOS:
-        for s in seeds:
-            out[f"pred|openfpl|{proto}|{s}"] = m["openfpl"].to_numpy(dtype="float32")
-    out.to_parquet("chunk_openfpl.preds.parquet", index=False)
+    for name, v in preds.items():
+        out = ref[[c for c in ref.columns if not c.startswith("pred|")]].copy()
+        for proto in PROTOS:
+            for s in seeds:
+                out[f"pred|{name}|{proto}|{s}"] = v[~miss].astype("float32")
+        out.to_parquet(f"chunk_{name}.preds.parquet", index=False)
+        json.dump([{"variant": name, "features": "OpenFPL released models (github.com/daniegr/OpenFPL)",
+                    "folds": {}}], open(f"chunk_{name}.json", "w", encoding="utf-8"))
     res = json.load(open(a.ref + ".json", encoding="utf-8"))
     for r in res:
         r["folds"] = {k: v for k, v in r.get("folds", {}).items() if k == a.season}
         for key in ("tail_inseason", "cop_fit_inseason", "inseason"):
             r.pop(key, None)
     json.dump(res, open("chunk_v4_trees05.json", "w", encoding="utf-8"))
-    json.dump([{"variant": "openfpl", "features": "OpenFPL released models (github.com/daniegr/OpenFPL)",
-                "folds": {}}], open("chunk_openfpl.json", "w", encoding="utf-8"))
+
+
+def cmd_pool(a):
+    """Seed-averaged per-gameweek differences (variant - ref) pooled over several res.gw.parquet
+    files, with a gameweek bootstrap: one line per protocol and metric."""
+    rng = np.random.default_rng(0)
+    frames = [pd.read_parquet(p).assign(_file=i) for i, p in enumerate(a.files)]
+    g = pd.concat(frames)
+    g = g[g["seed"] == -1]
+    lines = [f"## Pooled over {', '.join(a.labels)}: {a.variant} minus {a.ref}, seed-averaged, gameweek bootstrap",
+             "", "| protocol | metric | gameweeks | difference [95% CI] |", "|---|---|---|---|"]
+    for proto in PROTOS:
+        x = g[g["proto"] == proto]
+        v = x[x["variant"] == a.variant].set_index(["_file", "fold", "GW"])
+        r = x[x["variant"] == a.ref].set_index(["_file", "fold", "GW"])
+        idx = v.index.intersection(r.index)
+        for m in ("rmse", "top20", "capt_fpl", "sq_xi", "sq_fpl", "top20_xp", "sq_xi_xp"):
+            if m == "rmse":
+                se_v, se_r, n = v.loc[idx, "se"].to_numpy(), r.loc[idx, "se"].to_numpy(), v.loc[idx, "rows"].to_numpy()
+                ok = n > 0
+                se_v, se_r, n = se_v[ok], se_r[ok], n[ok]
+                stat = lambda i: np.sqrt(se_v[i].sum() / n[i].sum()) - np.sqrt(se_r[i].sum() / n[i].sum())
+                k = len(n)
+            else:
+                if m not in v.columns:
+                    continue
+                d = (v.loc[idx, m] - r.loc[idx, m]).dropna().to_numpy()
+                stat = lambda i, d=d: d[i].mean()
+                k = len(d)
+            if k == 0:
+                continue
+            est = stat(np.arange(k))
+            boots = [stat(rng.integers(0, k, k)) for _ in range(2000)]
+            lo, hi = np.percentile(boots, [2.5, 97.5])
+            fmt = "{:+.4f}" if m == "rmse" else "{:+.3f}"
+            lines.append(f"| {proto} | {m} | {k} | {fmt.format(est)} [{fmt.format(lo)}, {fmt.format(hi)}] |")
+    txt = "\n".join(lines)
+    print(txt)
+    open(a.out, "w", encoding="utf-8").write(txt + "\n")
 
 
 def _rows(y, p, minutes):
@@ -110,8 +156,9 @@ def cmd_table(a):
     of = pd.read_parquet(a.openfpl)
     y = ref["total_points"].to_numpy(dtype=float)
     mins = ref["minutes"].to_numpy(dtype=float)
-    o = of[[c for c in of.columns if c.startswith("pred|openfpl|refit|")][0]].to_numpy(dtype=float)
-    lines = ["## OpenFPL's accuracy table, production vs OpenFPL",
+    ocol = [c for c in of.columns if c.startswith("pred|") and c.split("|")[2] == "refit"][0]
+    o = of[ocol].to_numpy(dtype=float)
+    lines = [f"## OpenFPL's accuracy table, production vs {ocol.split('|')[1]}{(': ' + a.title) if a.title else ''}",
              "",
              "Seed-averaged production (refit and early-stopping protocols, both trained on seasons before the test "
              "season, as OpenFPL's models were) against OpenFPL's released ensemble, on the same player-fixture rows. "
@@ -139,15 +186,23 @@ def main():
     sub = ap.add_subparsers(dest="cmd", required=True)
     c = sub.add_parser("chunks")
     c.add_argument("ref")
-    c.add_argument("openfpl")
+    c.add_argument("--variant", action="append", required=True, help="NAME=predictions.parquet")
     c.add_argument("--season", default="2024-25")
-    c.add_argument("--max-gw", type=int, default=32)
+    c.add_argument("--min-gw", type=int, default=1)
+    c.add_argument("--max-gw", type=int, default=38)
     t = sub.add_parser("table")
     t.add_argument("ref")
     t.add_argument("openfpl")
+    t.add_argument("--title", default="")
     t.add_argument("--out", default="openfpl_table.md")
+    p = sub.add_parser("pool")
+    p.add_argument("files", nargs="+")
+    p.add_argument("--labels", nargs="+", required=True)
+    p.add_argument("--variant", required=True)
+    p.add_argument("--ref", default="v4_trees05")
+    p.add_argument("--out", default="pooled.md")
     a = ap.parse_args()
-    (cmd_chunks if a.cmd == "chunks" else cmd_table)(a)
+    {"chunks": cmd_chunks, "table": cmd_table, "pool": cmd_pool}[a.cmd](a)
 
 
 if __name__ == "__main__":

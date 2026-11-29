@@ -14,7 +14,15 @@ What the paper and the repo's samples.csv say, and how it's read here:
 - every window ends before the gameweek (both fixtures of a double share it).
 League-rank inputs are only used by OpenFPL's assistant-manager model, so they're left NaN.
 
-    python openfpl_features.py <understat data dir> <out.parquet> [--season 2024-25] [--check samples.csv]
+Understat has been offline since 2026-11-03 and vaastav's files end on 2025-04-07, so later seasons
+use (--archive) Understat's league data as the Wayback Machine kept it (every club's per-match xG,
+xGA, deep and PPDA, complete for 2024-25 and 2025-26) and (--standin) stand-ins for the per-match
+player numbers: per position, a linear fit of each Understat number on FPL's own per-match stats
+(minutes, expected goals and assists, threat, creativity, influence, BPS, goals, assists), fitted
+on 2023-24 (the first season with FPL's expected stats) and used for every row from 2023-24 on.
+
+    python openfpl_features.py <understat data dir> <out.parquet> [--seasons 2024-25,2025-26]
+        [--archive league_2024.json ...] [--standin] [--check samples.csv]
 """
 import argparse
 import glob
@@ -50,11 +58,15 @@ TEAM_US = {"t_xG": "xg", "t_deep_allowed": "deep allowed", "t_ppda_allowed_att":
            "t_ppda_allowed_def": "ppda allowed def", "t_xGA": "xga", "t_deep": "deep", "t_ppda_att": "ppda att",
            "t_ppda_def": "ppda def"}
 
+STANDIN_X = ["expected_goals", "expected_assists", "threat", "creativity", "influence", "bps", "goals_scored",
+             "assists"]
+STANDIN_FIT = "2023-24"
+
 US_TEAM = {"Manchester City": "Man City", "Manchester United": "Man Utd", "Newcastle United": "Newcastle",
            "Nottingham Forest": "Nott'm Forest", "Tottenham": "Spurs", "Wolverhampton Wanderers": "Wolves",
            "Sheffield United": "Sheffield Utd", "West Bromwich Albion": "West Brom", "Leeds": "Leeds",
            "Luton": "Luton", "Ipswich": "Ipswich", "Leicester": "Leicester", "Norwich": "Norwich",
-           "Watford": "Watford"}
+           "Watford": "Watford", "Sunderland": "Sunderland", "Burnley": "Burnley"}
 
 
 def us_team(name: str) -> str:
@@ -65,7 +77,7 @@ def us_team(name: str) -> str:
 
 def load_history(path=HISTORY_CSV) -> pd.DataFrame:
     cols = ["season_x", "name", "position", "team_x", "opp_team_name", "element", "fixture", "kickoff_time", "GW",
-            "was_home", "team_h_score", "team_a_score"] + list(PLAYER_FPL)
+            "was_home", "team_h_score", "team_a_score", "expected_goals", "expected_assists"] + list(PLAYER_FPL)
     df = pd.read_csv(path, usecols=cols, low_memory=False).rename(columns={"season_x": "season", "team_x": "team"})
     df["kickoff"] = pd.to_datetime(df["kickoff_time"], utc=True)
     df["date"] = df["kickoff"].dt.strftime("%Y-%m-%d")
@@ -73,15 +85,33 @@ def load_history(path=HISTORY_CSV) -> pd.DataFrame:
     hs, as_ = pd.to_numeric(df["team_h_score"], errors="coerce"), pd.to_numeric(df["team_a_score"], errors="coerce")
     df["gs"] = np.where(df["was_home"], hs, as_)
     df["gc"] = np.where(df["was_home"], as_, hs)
-    for c in PLAYER_FPL:
+    for c in list(PLAYER_FPL) + ["expected_goals", "expected_assists"]:
         df[c] = pd.to_numeric(df[c], errors="coerce")
     seasons = sorted(df["season"].unique())
     df["gwkey"] = df["season"].map({s: i for i, s in enumerate(seasons)}) * 100 + df["GW"].astype(int)
     return df
 
 
-def load_understat(us_dir: str):
-    """(player match rows, team match rows) from every season folder under us_dir/<season>/understat."""
+def load_archive(paths) -> pd.DataFrame:
+    """Club match rows from Understat getLeagueData JSON files (gzip or plain), as the team CSVs."""
+    import gzip
+    import json
+    rows = []
+    for path in paths or []:
+        raw = open(path, "rb").read()
+        if raw[:2] == b"\x1f\x8b":
+            raw = gzip.decompress(raw)
+        for team in json.loads(raw.decode("utf-8"))["teams"].values():
+            for h in team["history"]:
+                rows.append({"team": us_team(team["title"]), "date": h["date"], "xG": h["xG"], "xGA": h["xGA"],
+                             "deep": h["deep"], "deep_allowed": h["deep_allowed"],
+                             "ppda": str(h["ppda"]), "ppda_allowed": str(h["ppda_allowed"])})
+    return pd.DataFrame(rows)
+
+
+def load_understat(us_dir: str, archives=None):
+    """(player match rows, team match rows) from every season folder under us_dir/<season>/understat,
+    plus club rows from archived league data (vaastav's rows win where both have a match)."""
     pfiles, tfiles = [], []
     for f in glob.glob(os.path.join(us_dir, "*", "understat", "*.csv")):
         b = os.path.basename(f)
@@ -103,6 +133,9 @@ def load_understat(us_dir: str):
         d = pd.read_csv(f)
         d["team"] = us_team(os.path.basename(f)[len("understat_"):-4].replace("_", " "))
         trow.append(d)
+    arch = load_archive(archives)
+    if len(arch):
+        trow.append(arch)
     t = pd.concat(trow, ignore_index=True)
     t["date"] = pd.to_datetime(t["date"]).dt.strftime("%Y-%m-%d")
     for side in ("ppda", "ppda_allowed"):
@@ -179,9 +212,42 @@ def team_matches(df: pd.DataFrame, t: pd.DataFrame) -> pd.DataFrame:
     return tm.merge(t, on=["team", "date"], how="left")
 
 
-def build(df: pd.DataFrame, us_p: pd.DataFrame, us_t: pd.DataFrame, avail: pd.Series = None) -> pd.DataFrame:
+def standin(df: pd.DataFrame, us: pd.DataFrame) -> pd.DataFrame:
+    """`us` with every played row from STANDIN_FIT on replaced by its stand-in (see the module doc);
+    rows before keep their real Understat numbers."""
+    played = df["minutes"] > 0
+
+    def design(f):
+        m = f["minutes"].to_numpy(float)
+        return np.column_stack([np.ones(len(f)), m / 90, (m >= 60).astype(float)]
+                               + [f[c].fillna(0).to_numpy(float) for c in STANDIN_X])
+
+    real = df.loc[played].join(us, how="inner").dropna(subset=list(PLAYER_US))
+    fit = real[real["season"] == STANDIN_FIT]
+    target = df[played & (df["season"] >= STANDIN_FIT)]
+    out = us.reindex(df.index[played]).copy()
+    for c in PLAYER_US:
+        pred = pd.Series(np.nan, index=target.index)
+        for pos in ["GK", "DEF", "MID", "FWD"]:
+            a, b = fit[fit["position"] == pos], target[target["position"] == pos]
+            if a.empty or b.empty:
+                continue
+            coef, *_ = np.linalg.lstsq(design(a), a[c].to_numpy(float), rcond=None)
+            pred[b.index] = np.clip(design(b) @ coef, 0, None)
+        out.loc[target.index, c] = pred.to_numpy()
+        chk = real[real["season"] > STANDIN_FIT]
+        if len(chk):
+            print(f"stand-in {c}: corr with Understat after {STANDIN_FIT} "
+                  f"{np.corrcoef(chk[c], out.loc[chk.index, c])[0, 1]:.3f} ({len(chk)} matches)")
+    return out
+
+
+def build(df: pd.DataFrame, us_p: pd.DataFrame, us_t: pd.DataFrame, avail: pd.Series = None,
+          use_standin: bool = False) -> pd.DataFrame:
     """OpenFPL's input columns for every row of df (index kept)."""
     us = match_understat(df, us_p)
+    if use_standin:
+        us = standin(df, us)
     d = df.copy()
     for c in PLAYER_US:
         d[c] = 0.0
@@ -255,17 +321,21 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("us_dir")
     ap.add_argument("out")
-    ap.add_argument("--season", default="2024-25")
+    ap.add_argument("--seasons", default="2024-25")
+    ap.add_argument("--archive", nargs="*", default=[])
+    ap.add_argument("--standin", action="store_true")
     ap.add_argument("--check", help="OpenFPL's data/samples.csv: compare its GK/DEF/MID/FWD rows")
     a = ap.parse_args()
+    seasons = a.seasons.split(",")
     df = load_history()
-    us_p, us_t = load_understat(a.us_dir)
-    keep = df["season"] <= a.season
-    df = df[keep]
-    feats, us = build(df, us_p, us_t, availability(df))
+    us_p, us_t = load_understat(a.us_dir, a.archive)
+    df = df[df["season"] <= max(seasons)]
+    feats, us = build(df, us_p, us_t, availability(df), a.standin)
+    print("club Understat rows per season: " + ", ".join(
+        f"{s} {feats.loc[df['season'] == s, 'opponent xg 1'].notna().mean():.3f}" for s in seasons))
     played = df["minutes"] > 0
     cover = pd.Series(df.loc[played].index.isin(us.dropna(how="all").index), index=df.index[played])
-    tgt = df["season"] == a.season
+    tgt = df["season"].isin(seasons)
     last = us_p["date"].max()
     inside = df.loc[played, "date"] <= last
     print(f"Understat player rows matched (matches up to {last}): " + ", ".join(
@@ -274,7 +344,7 @@ def main():
     out.to_parquet(a.out, index=False)
     print(f"{len(out)} rows, {out.shape[1]} columns -> {a.out}")
     if a.check:
-        check(feats[tgt], a.check)
+        check(feats[df["season"] == "2024-25"], a.check)
 
 
 def check(feats: pd.DataFrame, samples_csv: str):

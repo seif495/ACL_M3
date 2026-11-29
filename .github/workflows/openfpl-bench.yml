@@ -1,9 +1,12 @@
 # Throwaway (exp branch only): OpenFPL's released models (github.com/daniegr/OpenFPL, MIT, trained on
 # 2020-21..2023-24) against production's out-of-sample backtest predictions (run 46284275488's
-# v4_trees05, refit and early-stopping protocols, trained on seasons before 2024-25) on the same
-# 2024-25 player-fixture rows, GW1-32 (vaastav's Understat files, which OpenFPL's inputs need, end on
-# 2025-04-07). OpenFPL's models are pickles: the predict job loads them through a whitelisting
-# unpickler, with a read-only token and no secrets.
+# v4_trees05, refit and early-stopping protocols) on the same player-fixture rows.
+#   A: 2024-25 GW1-32, OpenFPL with real Understat inputs (vaastav's files end 2025-04-07) and with
+#      stand-ins for the per-match player numbers (the check that the stand-ins don't change OpenFPL);
+#   B: 2025-26, stand-ins only (Understat has been offline since 2026-11-03; club data from the
+#      Wayback Machine's copies of its league data).
+# OpenFPL's models are pickles: the predict job loads them through a whitelisting unpickler, with a
+# read-only token and no secrets.
 name: OpenFPL benchmark
 on:
   push:
@@ -31,28 +34,40 @@ jobs:
           git clone --depth 1 --filter=blob:none --sparse https://github.com/vaastav/Fantasy-Premier-League.git vaastav
           cd vaastav
           git sparse-checkout set data/2021-22/understat data/2022-23/understat data/2023-24/understat data/2024-25/understat
+      - name: Understat's league data for 2024-25 and 2025-26 (Wayback Machine, captured 2026-08-07)
+        run: |
+          mkdir us_archive
+          curl -sfL --retry 6 --retry-delay 15 -o us_archive/league_2024.json "https://web.archive.org/web/20260807155303id_/https://understat.com/getLeagueData/EPL/2024"
+          curl -sfL --retry 6 --retry-delay 15 -o us_archive/league_2025.json "https://web.archive.org/web/20260807140724id_/https://understat.com/getLeagueData/EPL/2025"
+          ls -la us_archive
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
       - run: pip install pandas numpy scipy xgboost-cpu scikit-learn httpx pyarrow neo4j python-dotenv tqdm
-      - name: Build OpenFPL's inputs (checked against its samples.csv)
-        run: python scripts/analysis/openfpl_features.py vaastav/data openfpl_inputs.parquet --check openfpl_repo/data/samples.csv
+      - name: OpenFPL's inputs, real Understat (2024-25), checked against its samples.csv
+        run: python scripts/analysis/openfpl_features.py vaastav/data inputs_real.parquet --seasons 2024-25 --archive us_archive/*.json --check openfpl_repo/data/samples.csv
+      - name: OpenFPL's inputs with player stand-ins (2024-25 and 2025-26)
+        run: python scripts/analysis/openfpl_features.py vaastav/data inputs_si.parquet --seasons 2024-25,2025-26 --archive us_archive/*.json --standin
       - name: OpenFPL's pinned environment (its plug.txt)
         run: |
           python -m venv /tmp/ofenv
           /tmp/ofenv/bin/pip install pandas==2.3.1 joblib==1.5.1 xgboost-cpu==3.0.2 scikit-learn==1.7.0 pyarrow
       - name: Predict with OpenFPL's released models
-        run: /tmp/ofenv/bin/python scripts/analysis/openfpl_predict.py openfpl_repo openfpl_inputs.parquet openfpl_preds.parquet
+        run: |
+          /tmp/ofenv/bin/python scripts/analysis/openfpl_predict.py openfpl_repo inputs_real.parquet preds_real.parquet
+          /tmp/ofenv/bin/python scripts/analysis/openfpl_predict.py openfpl_repo inputs_si.parquet preds_si.parquet
       - uses: actions/upload-artifact@v4
         with:
           name: openfpl-preds
-          path: openfpl_preds.parquet
+          path: |
+            preds_real.parquet
+            preds_si.parquet
           retention-days: 14
 
   score:
     needs: predict
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 150
     permissions:
       actions: read
       contents: read
@@ -72,22 +87,42 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: openfpl-preds
-          path: .
-      - name: Same rows for both, 2024-25 GW1-32
+          path: preds
+      - name: "A: 2024-25 GW1-32, real inputs and stand-ins"
         run: |
-          mkdir chunks
-          cd chunks
-          python ../scripts/analysis/openfpl_compare.py chunks ../ref/chunk_v4_trees05 ../openfpl_preds.parquet --season 2024-25 --max-gw 32
-      - run: python -m scripts.analysis.ml_backtest score 'chunks/chunk_*.preds.parquet' --pool --out res.json
-      - run: python -m scripts.analysis.ml_backtest report res.json --ref v4_trees05 --out report.md
-      - run: python scripts/analysis/openfpl_compare.py table chunks/chunk_v4_trees05.preds.parquet chunks/chunk_openfpl.preds.parquet --out openfpl_table.md
-      - run: cat openfpl_table.md report.md >> "$GITHUB_STEP_SUMMARY"
+          mkdir -p segA
+          cd segA
+          python ../scripts/analysis/openfpl_compare.py chunks ../ref/chunk_v4_trees05 --variant openfpl=../preds/preds_real.parquet --variant openfpl_si=../preds/preds_si.parquet --season 2024-25 --max-gw 32
+          cd ..
+          python -m scripts.analysis.ml_backtest score 'segA/chunk_*.preds.parquet' --pool --out segA/res.json
+          python -m scripts.analysis.ml_backtest report segA/res.json --ref v4_trees05 --out segA/report.md
+          python -m scripts.analysis.ml_backtest report segA/res.json --ref openfpl --out segA/report_vs_real.md
+          python scripts/analysis/openfpl_compare.py table segA/chunk_v4_trees05.preds.parquet segA/chunk_openfpl.preds.parquet --title "2024-25 GW1-32, real inputs" --out segA/table_real.md
+          python scripts/analysis/openfpl_compare.py table segA/chunk_v4_trees05.preds.parquet segA/chunk_openfpl_si.preds.parquet --title "2024-25 GW1-32, stand-ins" --out segA/table_si.md
+      - name: "B: 2025-26, stand-ins"
+        run: |
+          mkdir -p segB
+          cd segB
+          python ../scripts/analysis/openfpl_compare.py chunks ../ref/chunk_v4_trees05 --variant openfpl_si=../preds/preds_si.parquet --season 2025-26
+          cd ..
+          python -m scripts.analysis.ml_backtest score 'segB/chunk_*.preds.parquet' --pool --out segB/res.json
+          python -m scripts.analysis.ml_backtest report segB/res.json --ref v4_trees05 --out segB/report.md
+          python scripts/analysis/openfpl_compare.py table segB/chunk_v4_trees05.preds.parquet segB/chunk_openfpl_si.preds.parquet --title "2025-26, stand-ins" --out segB/table_si.md
+      - name: Pooled
+        run: |
+          python scripts/analysis/openfpl_compare.py pool segA/res.gw.parquet segB/res.gw.parquet --labels "2024-25 GW1-32" "2025-26" --variant openfpl_si --out pooled_si.md
+          python scripts/analysis/openfpl_compare.py pool segA/res.gw.parquet --labels "2024-25 GW1-32" --variant openfpl_si --ref openfpl --out standin_effect.md
+          python scripts/analysis/openfpl_compare.py pool segB/res.gw.parquet --labels "2025-26" --variant openfpl_si --out season_2025-26.md
+      - run: cat standin_effect.md pooled_si.md season_2025-26.md segA/table_real.md segA/table_si.md segB/table_si.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
           name: report
           path: |
-            report.md
-            openfpl_table.md
-            res.json
-            res.gw.parquet
+            *.md
+            segA/*.md
+            segB/*.md
+            segA/res.json
+            segA/res.gw.parquet
+            segB/res.json
+            segB/res.gw.parquet
           retention-days: 14

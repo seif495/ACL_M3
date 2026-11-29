@@ -717,6 +717,10 @@ VARIANTS = {
     # validation-season picks scored most (_stop_trees)
     "v4_trees05": {"features": V4, "post": "cop_prod", "tree_frac": 0.5},
     "v4_stop_picks": {"features": V4, "post": "cop_prod", "stop": "picks"},
+    # 2026-11-30, after FPL Review's xMins: the expected-minutes decomposition (P(0 / 1-59 / 60+ minutes)
+    # times E[points | 1-59] and E[points | 60+]), with and without production's availability multiplier
+    "v4_mins3": {"features": V4, "post": "cop_prod", "tree_frac": 0.5, "model": "mins3"},
+    "v4_mins3_raw": {"features": V4, "tree_frac": 0.5, "model": "mins3"},
     # 2026-11-28, at the user's request: every set-aside idea that leaned positive on the pick metrics in
     # the earlier runs and can be served live, on top of production (v4_trees05): the 10-match window
     # and DC-points form (r1t20 runs 38669838927), promoted clubs' Championship stats and lineup
@@ -960,6 +964,69 @@ def _hurdle_fold(tr, va, te, both, cols, p) -> tuple:
     info = {"best_iter": n_reg, "best_iter_cls": n_cls, "trained": n_reg, "n_refit": r_reg, "n_refit_cls": r_cls,
             "valid_rmse_at_best": valid_rmse, "valid_rmse_min": valid_rmse, "argmin_valid": n_reg,
             "top_gain": sorted(gain.items(), key=lambda kv: -kv[1])[:25]}
+    return pe, pr, info
+
+
+def _minutes_class(df) -> np.ndarray:
+    """0: didn't play, 1: 1-59 minutes, 2: 60+ (where FPL's appearance and clean-sheet points change)."""
+    m = df["minutes"].to_numpy(dtype=float)
+    return np.where(m <= 0, 0, np.where(m < 60, 1, 2))
+
+
+def _mins_es(train, valid, cols, p, frac=1.0):
+    """Early-stopped expected-minutes decomposition (after FPL Review's xMins): a 3-class minutes
+    classifier and E[points | 1-59 minutes] and E[points | 60+], each fitted on its own rows; the
+    regressors' tree counts scaled by `frac` (production's tree_frac)."""
+    import xgboost as xgb
+    yc, vc = _minutes_class(train), _minutes_class(valid)
+    cls = xgb.XGBClassifier(n_estimators=NMAX, early_stopping_rounds=PATIENCE,
+                            **{**p, "objective": "multi:softprob", "num_class": 3, "eval_metric": "mlogloss"})
+    cls.fit(train[cols], yc, eval_set=[(valid[cols], vc)], verbose=False)
+    regs, counts = {}, {"cls": cls.best_iteration + 1}
+    for c, name in ((1, "sub"), (2, "full")):
+        reg = xgb.XGBRegressor(n_estimators=NMAX, early_stopping_rounds=PATIENCE, **p)
+        reg.fit(train.loc[yc == c, cols], train.loc[yc == c, "total_points"],
+                eval_set=[(valid.loc[vc == c, cols], valid.loc[vc == c, "total_points"])], verbose=False)
+        regs[name] = reg
+        counts[name] = max(1, int(round((reg.best_iteration + 1) * frac)))
+    return {"cls": cls, **regs}, counts
+
+
+def _mins_fit(frame, cols, p, counts):
+    import xgboost as xgb
+    yc = _minutes_class(frame)
+    cls = xgb.XGBClassifier(n_estimators=counts["cls"], **{**p, "objective": "multi:softprob", "num_class": 3})
+    cls.fit(frame[cols], yc, verbose=False)
+    models = {"cls": cls}
+    for c, name in ((1, "sub"), (2, "full")):
+        reg = xgb.XGBRegressor(n_estimators=counts[name], **p)
+        reg.fit(frame.loc[yc == c, cols], frame.loc[yc == c, "total_points"], verbose=False)
+        models[name] = reg
+    return models
+
+
+def _mins_predict(models, frame, cols, iteration_ranges=None) -> np.ndarray:
+    """P(1-59) * E[points | 1-59] + P(60+) * E[points | 60+] (a non-appearance scores 0)."""
+    rng = iteration_ranges or {}
+    prob = models["cls"].predict_proba(frame[cols], iteration_range=rng.get("cls", (0, 0)))
+    sub = models["sub"].predict(frame[cols], iteration_range=rng.get("sub", (0, 0)))
+    full = models["full"].predict(frame[cols], iteration_range=rng.get("full", (0, 0)))
+    return prob[:, 1] * sub + prob[:, 2] * full
+
+
+def _mins_fold(tr, va, te, both, cols, p, spec) -> tuple:
+    """es and refit predictions of the minutes decomposition for one fold and seed, plus run info."""
+    frac = spec.get("tree_frac") or 1.0
+    models, counts = _mins_es(tr, va, cols, p, frac)
+    ranges = {k: (0, n) for k, n in counts.items()}
+    pe = _mins_predict(models, te, cols, ranges)
+    valid_rmse = float(np.sqrt(np.mean((_mins_predict(models, va, cols, ranges) - va["total_points"]) ** 2)))
+    scale = len(both) / len(tr)
+    refit_counts = {k: min(max(1, int(n * scale)), 4000) for k, n in counts.items()}
+    pr = _mins_predict(_mins_fit(both, cols, p, refit_counts), te, cols)
+    info = {"best_iter": counts["full"], "trained": counts["full"], "n_refit": refit_counts["full"],
+            "mins_trees": counts, "mins_refit_trees": refit_counts,
+            "valid_rmse_at_best": valid_rmse, "valid_rmse_min": valid_rmse, "argmin_valid": counts["full"]}
     return pe, pr, info
 
 
@@ -1284,6 +1351,8 @@ def run_variant(feats: pd.DataFrame, name: str, spec: dict, sink: Sink = None) -
             p = {**params, "random_state": seed}
             if spec.get("model") == "hurdle":
                 pe, pr, info = _hurdle_fold(tr, va, te, both, cols, p)
+            elif spec.get("model") == "mins3":
+                pe, pr, info = _mins_fold(tr, va, te, both, cols, p, spec)
             else:
                 adjust = (lambda raw, key=("es", seed): tail.shrink(key, te, raw)) if tail is not None else None
                 pe, pr, info = _xgb_fold(tr, va, te, both, cols, p, spec, curve=seed == SEEDS[0], adjust=adjust)
@@ -1361,6 +1430,20 @@ def run_inseason(feats, spec, season, cols, params, present, name="", sink=None,
                 out.loc[block.index] = _hurdle_predict(cls, reg, block, cols)
             finish(seed, out.to_numpy())
             print(f"  inseason {season} seed {seed}: best {n_reg}/{n_cls}", flush=True)
+            continue
+        if spec.get("model") == "mins3":
+            _, counts = _mins_es(tr, va, cols, p, spec.get("tree_frac") or 1.0)
+            out = pd.Series(np.nan, index=cur.index)
+            for start in range(int(gws[0]), int(gws[-1]) + 1, INSEASON_EVERY):
+                seen = feats[feats["season"].isin(pool) | ((feats["season"] == season) & (feats["GW"] < start))]
+                block = cur[(cur["GW"] >= start) & (cur["GW"] < start + INSEASON_EVERY)]
+                if block.empty:
+                    continue
+                scale = len(seen) / len(tr)
+                block_counts = {k: min(max(1, int(n * scale)), 4000) for k, n in counts.items()}
+                out.loc[block.index] = _mins_predict(_mins_fit(seen, cols, p, block_counts), block, cols)
+            finish(seed, out.to_numpy())
+            print(f"  inseason {season} seed {seed}: minutes model trees {counts}", flush=True)
             continue
         m = xgb.XGBRegressor(n_estimators=NMAX, early_stopping_rounds=PATIENCE, **p)
         m.fit(tr[cols], _target(tr, spec), sample_weight=_weights(tr, spec.get("halflife")),

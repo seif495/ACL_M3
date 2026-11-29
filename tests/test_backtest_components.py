@@ -69,3 +69,32 @@ def test_the_poisson_component_fold_runs_and_keeps_the_level():
     fwd = te["position"].to_numpy() == "FWD"
     assert np.corrcoef(te.loc[fwd, "att"], pe[fwd])[0, 1] > 0.3
     assert abs(pe.mean() - te["total_points"].mean()) < 0.6
+
+
+def test_dc_fallback_fits_the_dc_model_from_the_refit_rows():
+    """Early-stopping seasons without DC counts (as in every backtest fold): the DC model used to be
+    skipped; with dc_fallback the refit fits it from the DC rows it holds (here the validation
+    season's), which adds about the training rate of DC points to outfield players only."""
+    tr, va, te = _frame(seed=1, season="2023-24"), _frame(seed=2, season="2025-26"), _frame(seed=3, season="2026-27")
+    tr["defensive_contribution"] = np.nan
+    for f in (tr, va, te):
+        f["GW"] = np.arange(len(f)) % 38 + 1
+    both = pd.concat([tr, va], ignore_index=True)
+    spec = {"tree_frac": 0.5, "comp_objective": "poisson"}
+    pe_off, pr_off, info_off = mb._comp_fold(tr, va, te, both, COLS, {**mb.P}, spec)
+    pe_on, pr_on, info_on = mb._comp_fold(tr, va, te, both, COLS, {**mb.P}, {**spec, "dc_fallback": True})
+    assert "dcp" not in info_off["comp_refit_trees"] and info_on["comp_refit_trees"]["dcp"] >= 1
+    assert np.allclose(pe_on, pe_off)          # the early-stopped model saw no DC rows either way
+    outfield = te["position"].to_numpy() != "GK"
+    rate = mb.dc_points_raw(va)[va["position"] != "GK"].mean()
+    gain = (pr_on - pr_off)[outfield].mean()
+    assert 0.6 * rate < gain < 1.4 * rate, (gain, rate)
+    assert np.allclose(pr_on[~outfield], pr_off[~outfield])
+
+
+def test_dc_trees_needs_enough_gameweeks():
+    df = _frame(seed=4, season="2025-26")
+    df["GW"] = 1 + (np.arange(len(df)) % 3)            # 3 gameweeks: too few
+    assert mb._dc_trees(df, COLS, {**mb.P}, {"comp_objective": "poisson"}) is None
+    df["GW"] = 1 + (np.arange(len(df)) % 8)
+    assert mb._dc_trees(df, COLS, {**mb.P}, {"comp_objective": "poisson"}, 0.5) >= 1

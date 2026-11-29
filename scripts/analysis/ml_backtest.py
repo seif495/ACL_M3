@@ -732,6 +732,11 @@ VARIANTS = {
     # so 40 asks for several times more rows per leaf
     "v4_components_pois": {"features": V4, "post": "cop_prod", "tree_frac": 0.5, "model": "components",
                            "comp_objective": "poisson"},
+    # 2026-11-29: the Poisson components with the DC model fitted from the refit's and in-season
+    # blocks' own DC rows ("dc_fallback"); before, it needed DC rows in the early-stopping seasons,
+    # which predate DC in every fold, so it was never fitted
+    "v4_components_pois_dc": {"features": V4, "post": "cop_prod", "tree_frac": 0.5, "model": "components",
+                              "comp_objective": "poisson", "dc_fallback": True},
     "v4_components_pois_mcw10": {"features": V4, "post": "cop_prod", "tree_frac": 0.5, "model": "components",
                                  "comp_objective": "poisson", "comp_params": {"min_child_weight": 10}},
     # 2026-11-28, at the user's request: every set-aside idea that leaned positive on the pick metrics in
@@ -1154,6 +1159,30 @@ def _comp_es(train, valid, cols, p, frac=1.0, spec=None):
     return models, counts
 
 
+DC_FIT_MIN_GWS = 4         # gameweeks with DC counts needed before the DC model is fitted from them
+
+
+def _dc_trees(frame, cols, p, spec=None, frac=1.0):
+    """Tree count for the DC model from the frame's own DC rows, when the early-stopping seasons had
+    none (spec "dc_fallback"): the last quarter of the frame's gameweeks with DC counts is the
+    validation set, then the count is scaled to all of them (times tree_frac, like the others).
+    None with fewer than DC_FIT_MIN_GWS such gameweeks."""
+    import xgboost as xgb
+    keep = _comp_rows(frame, "dcp")
+    if not keep.any():
+        return None
+    gw = frame.loc[keep, ["season", "GW"]].drop_duplicates().sort_values(["season", "GW"])
+    if len(gw) < DC_FIT_MIN_GWS:
+        return None
+    cut = gw.iloc[int(len(gw) * 0.75)]
+    late = (frame["season"] > cut["season"]) | ((frame["season"] == cut["season"]) & (frame["GW"] >= cut["GW"]))
+    tk, vk = keep & ~late.to_numpy(), keep & late.to_numpy()
+    y = component_targets(frame)["dcp"]
+    reg = xgb.XGBRegressor(n_estimators=COMP_MAX_TREES, early_stopping_rounds=PATIENCE, **_comp_params(p, "dcp", spec))
+    reg.fit(frame.loc[tk, cols], y[tk], eval_set=[(frame.loc[vk, cols], y[vk])], verbose=False)
+    return max(1, int(round((reg.best_iteration + 1) * frac * keep.sum() / tk.sum())))
+
+
 def _comp_fit(frame, cols, p, counts, spec=None):
     import xgboost as xgb
     models = {}
@@ -1168,6 +1197,16 @@ def _comp_fit(frame, cols, p, counts, spec=None):
         reg = xgb.XGBRegressor(n_estimators=n, **_comp_params(p, comp, spec))
         reg.fit(frame.loc[keep, cols], units[comp][keep], verbose=False)
         models[comp] = reg
+    if (spec or {}).get("dc_fallback") and "dcp" not in counts:
+        # the early-stopping seasons predate DC points, but this frame (a refit or an in-season
+        # block) may hold some: fit the DC model on them, as production's model learns DC points
+        # from total_points once they're in its training rows
+        n = _dc_trees(frame, cols, p, spec, (spec or {}).get("tree_frac") or 1.0)
+        if n:
+            keep = _comp_rows(frame, "dcp")
+            reg = xgb.XGBRegressor(n_estimators=n, **_comp_params(p, "dcp", spec))
+            reg.fit(frame.loc[keep, cols], units["dcp"][keep], verbose=False)
+            models["dcp"], models["_dc_trees"] = reg, n
     return models
 
 
@@ -1196,7 +1235,10 @@ def _comp_fold(tr, va, te, both, cols, p, spec) -> tuple:
     valid_rmse = float(np.sqrt(np.mean((_comp_predict(models, va, cols, other, ranges) - va["total_points"]) ** 2)))
     scale = len(both) / len(tr)
     refit = {k: min(max(1, int(n * scale)), 4000) for k, n in counts.items()}
-    pr = _comp_predict(_comp_fit(both, cols, p, refit, spec), te, cols, _comp_other(both))
+    refit_models = _comp_fit(both, cols, p, refit, spec)
+    pr = _comp_predict(refit_models, te, cols, _comp_other(both))
+    if "_dc_trees" in refit_models:
+        refit = {**refit, "dcp": refit_models["_dc_trees"]}
     info = {"best_iter": counts.get("goals", 0), "trained": counts.get("goals", 0), "n_refit": refit.get("goals", 0),
             "comp_trees": counts, "comp_refit_trees": refit, "comp_other": other,
             "valid_rmse_at_best": valid_rmse, "valid_rmse_min": valid_rmse, "argmin_valid": counts.get("goals", 0)}
@@ -1616,8 +1658,11 @@ def run_inseason(feats, spec, season, cols, params, present, name="", sink=None,
                     continue
                 scale = len(seen) / len(tr)
                 block_counts = {k: min(max(1, int(n * scale)), 4000) for k, n in counts.items()}
-                out.loc[block.index] = _comp_predict(_comp_fit(seen, cols, p, block_counts, spec), block, cols,
-                                                     _comp_other(seen))
+                block_models = _comp_fit(seen, cols, p, block_counts, spec)
+                out.loc[block.index] = _comp_predict(block_models, block, cols, _comp_other(seen))
+                if "_dc_trees" in block_models:
+                    print(f"  inseason {season} GW{start}: DC model fitted with {block_models['_dc_trees']} trees",
+                          flush=True)
             finish(seed, out.to_numpy())
             print(f"  inseason {season} seed {seed}: component trees {counts}", flush=True)
             continue

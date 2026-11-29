@@ -1,0 +1,93 @@
+# Throwaway (exp branch only): OpenFPL's released models (github.com/daniegr/OpenFPL, MIT, trained on
+# 2020-21..2023-24) against production's out-of-sample backtest predictions (run 46284275488's
+# v4_trees05, refit and early-stopping protocols, trained on seasons before 2024-25) on the same
+# 2024-25 player-fixture rows, GW1-32 (vaastav's Understat files, which OpenFPL's inputs need, end on
+# 2025-04-07). OpenFPL's models are pickles: the predict job loads them through a whitelisting
+# unpickler, with a read-only token and no secrets.
+name: OpenFPL benchmark
+on:
+  push:
+    branches: [exp/openfpl-bench]
+permissions:
+  contents: read
+jobs:
+  predict:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: daniegr/OpenFPL
+          ref: ad055ba7270145ce8ecc1f19581423493b1357e7
+          path: openfpl_repo
+          persist-credentials: false
+      - name: vaastav's Understat files, 2021-22 to 2024-25
+        run: |
+          git clone --depth 1 --filter=blob:none --sparse https://github.com/vaastav/Fantasy-Premier-League.git vaastav
+          cd vaastav
+          git sparse-checkout set data/2021-22/understat data/2022-23/understat data/2023-24/understat data/2024-25/understat
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pandas numpy scipy xgboost-cpu scikit-learn httpx pyarrow neo4j python-dotenv tqdm
+      - name: Build OpenFPL's inputs (checked against its samples.csv)
+        run: python scripts/analysis/openfpl_features.py vaastav/data openfpl_inputs.parquet --check openfpl_repo/data/samples.csv
+      - name: OpenFPL's pinned environment (its plug.txt)
+        run: |
+          python -m venv /tmp/ofenv
+          /tmp/ofenv/bin/pip install pandas==2.3.1 joblib==1.5.1 xgboost-cpu==3.0.2 scikit-learn==1.7.0 pyarrow
+      - name: Predict with OpenFPL's released models
+        run: /tmp/ofenv/bin/python scripts/analysis/openfpl_predict.py openfpl_repo openfpl_inputs.parquet openfpl_preds.parquet
+      - uses: actions/upload-artifact@v4
+        with:
+          name: openfpl-preds
+          path: openfpl_preds.parquet
+          retention-days: 14
+
+  score:
+    needs: predict
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+      - run: pip install pandas numpy scipy xgboost-cpu scikit-learn httpx pyarrow neo4j python-dotenv tqdm
+      - uses: actions/download-artifact@v4
+        with:
+          name: chunk-v4_trees05
+          path: ref
+          run-id: 46284275488
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: openfpl-preds
+          path: .
+      - name: Same rows for both, 2024-25 GW1-32
+        run: |
+          mkdir chunks
+          cd chunks
+          python ../scripts/analysis/openfpl_compare.py chunks ../ref/chunk_v4_trees05 ../openfpl_preds.parquet --season 2024-25 --max-gw 32
+      - run: python -m scripts.analysis.ml_backtest score 'chunks/chunk_*.preds.parquet' --pool --out res.json
+      - run: python -m scripts.analysis.ml_backtest report res.json --ref v4_trees05 --out report.md
+      - run: python scripts/analysis/openfpl_compare.py table chunks/chunk_v4_trees05.preds.parquet chunks/chunk_openfpl.preds.parquet --out openfpl_table.md
+      - run: cat openfpl_table.md report.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: report
+          path: |
+            report.md
+            openfpl_table.md
+            res.json
+            res.gw.parquet
+          retention-days: 14

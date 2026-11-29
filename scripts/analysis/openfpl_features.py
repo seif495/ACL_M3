@@ -243,8 +243,9 @@ def standin(df: pd.DataFrame, us: pd.DataFrame) -> pd.DataFrame:
 
 
 def build(df: pd.DataFrame, us_p: pd.DataFrame, us_t: pd.DataFrame, avail: pd.Series = None,
-          use_standin: bool = False) -> pd.DataFrame:
-    """OpenFPL's input columns for every row of df (index kept)."""
+          use_standin: bool = False, key: pd.Series = None) -> pd.DataFrame:
+    """OpenFPL's input columns for every row of df (index kept). `key` groups a player's rows
+    (default his name, as OpenFPL's samples do; code_key gives one key per FPL code)."""
     us = match_understat(df, us_p)
     if use_standin:
         us = standin(df, us)
@@ -255,19 +256,20 @@ def build(df: pd.DataFrame, us_p: pd.DataFrame, us_t: pd.DataFrame, avail: pd.Se
     tm = team_matches(df, us_t)
     d = d.merge(tm[["season", "fixture", "team"] + list(TEAM_US)], on=["season", "fixture", "team"], how="left") \
         .set_index(df.index)
-    d = d.sort_values(["name", "gwkey", "kickoff"], kind="mergesort")
+    d["pkey"] = d["name"] if key is None else key.reindex(df.index).to_numpy()
+    d = d.sort_values(["pkey", "gwkey", "kickoff"], kind="mergesort")
     pcols = list(PLAYER_FPL) + list(PLAYER_US)
-    feats = [_window_means(d, ["name"], ["gwkey"], pcols, "player", True)]
+    feats = [_window_means(d, ["pkey"], ["gwkey"], pcols, "player", True)]
     # the venue's rows only
     rel = []
     season_no = d["gwkey"] // 100
     for home in (True, False):
         for sn in sorted(season_no.unique()):
             sub = d[(d["was_home"] == home) & season_no.between(sn - 1, sn)]
-            r = _window_means(sub, ["name"], ["gwkey"], ["total_points"], "player relevant", True)
+            r = _window_means(sub, ["pkey"], ["gwkey"], ["total_points"], "player relevant", True)
             rel.append(r[(season_no.loc[r.index] == sn).to_numpy()])
     feats.append(pd.concat(rel))
-    feats.append(_window_means(d, ["name"], ["gwkey"], list(TEAM_FPL) + list(TEAM_US), "team", False))
+    feats.append(_window_means(d, ["pkey"], ["gwkey"], list(TEAM_FPL) + list(TEAM_US), "team", False))
     f = pd.concat(feats, axis=1)
 
     # opponent: the club's own last N matches
@@ -309,6 +311,20 @@ def build(df: pd.DataFrame, us_p: pd.DataFrame, us_t: pd.DataFrame, avail: pd.Se
     return pd.concat([meta, out], axis=1), us
 
 
+def code_key(df: pd.DataFrame) -> pd.Series:
+    """One key per player across seasons from his FPL code (data/player_codes.csv), as production
+    keys its history; rows without a code keep their name."""
+    codes = pd.read_csv(os.path.join(ROOT, "data", "player_codes.csv"))[["season", "element", "code"]]
+    left = df[["season", "element", "name"]].assign(element=pd.to_numeric(df["element"], errors="coerce"))
+    k = left.merge(codes.assign(element=pd.to_numeric(codes["element"], errors="coerce")).dropna(subset=["element"]),
+                   on=["season", "element"], how="left")
+    k.index = df.index
+    out = k["name"].astype(str)
+    has = k["code"].notna()
+    out[has] = "code:" + k.loc[has, "code"].astype(int).astype(str)
+    return out
+
+
 def availability(df: pd.DataFrame) -> pd.Series:
     """FPL's chance of playing at the deadline on 0..1 (ml.snapshots' cop_factor), 1 without a snapshot."""
     from ml import snapshots as ss
@@ -324,13 +340,17 @@ def main():
     ap.add_argument("--seasons", default="2024-25")
     ap.add_argument("--archive", nargs="*", default=[])
     ap.add_argument("--standin", action="store_true")
+    ap.add_argument("--key", choices=["name", "code"], default="name")
     ap.add_argument("--check", help="OpenFPL's data/samples.csv: compare its GK/DEF/MID/FWD rows")
     a = ap.parse_args()
     seasons = a.seasons.split(",")
     df = load_history()
     us_p, us_t = load_understat(a.us_dir, a.archive)
     df = df[df["season"] <= max(seasons)]
-    feats, us = build(df, us_p, us_t, availability(df), a.standin)
+    key = code_key(df) if a.key == "code" else None
+    if key is not None:
+        print(f"code-keyed history: {key.str.startswith('code:').mean():.3f} of rows have an FPL code")
+    feats, us = build(df, us_p, us_t, availability(df), a.standin, key)
     print("club Understat rows per season: " + ", ".join(
         f"{s} {feats.loc[df['season'] == s, 'opponent xg 1'].notna().mean():.3f}" for s in seasons))
     played = df["minutes"] > 0

@@ -3,6 +3,8 @@
 # v4_trees05, refit and early-stopping protocols) on the same player-fixture rows.
 #   A: 2024-25 GW1-32, OpenFPL with real Understat inputs (vaastav's files end 2025-04-07) and with
 #      stand-ins for the per-match player numbers (the check that the stand-ins don't change OpenFPL);
+#   openfpl_si_code: the stand-ins with each player's history keyed by his FPL code, as production's
+#      is (OpenFPL's own samples key it by name, so a player FPL renames starts again);
 #   B: 2025-26, stand-ins only (Understat has been offline since 2026-11-03; club data from the
 #      Wayback Machine's copies of its league data).
 # OpenFPL's models are pickles: the predict job loads them through a whitelisting unpickler, with a
@@ -47,7 +49,9 @@ jobs:
       - name: OpenFPL's inputs, real Understat (2024-25), checked against its samples.csv
         run: python scripts/analysis/openfpl_features.py vaastav/data inputs_real.parquet --seasons 2024-25 --archive us_archive/*.json --check openfpl_repo/data/samples.csv
       - name: OpenFPL's inputs with player stand-ins (2024-25 and 2025-26)
-        run: python scripts/analysis/openfpl_features.py vaastav/data inputs_si.parquet --seasons 2024-25,2025-26 --archive us_archive/*.json --standin
+        run: |
+          python scripts/analysis/openfpl_features.py vaastav/data inputs_si.parquet --seasons 2024-25,2025-26 --archive us_archive/*.json --standin
+          python scripts/analysis/openfpl_features.py vaastav/data inputs_si_code.parquet --seasons 2024-25,2025-26 --archive us_archive/*.json --standin --key code
       - name: OpenFPL's pinned environment (its plug.txt)
         run: |
           python -m venv /tmp/ofenv
@@ -56,12 +60,14 @@ jobs:
         run: |
           /tmp/ofenv/bin/python scripts/analysis/openfpl_predict.py openfpl_repo inputs_real.parquet preds_real.parquet
           /tmp/ofenv/bin/python scripts/analysis/openfpl_predict.py openfpl_repo inputs_si.parquet preds_si.parquet
+          /tmp/ofenv/bin/python scripts/analysis/openfpl_predict.py openfpl_repo inputs_si_code.parquet preds_si_code.parquet
       - uses: actions/upload-artifact@v4
         with:
           name: openfpl-preds
           path: |
             preds_real.parquet
             preds_si.parquet
+            preds_si_code.parquet
           retention-days: 14
 
   score:
@@ -92,7 +98,7 @@ jobs:
         run: |
           mkdir -p segA
           cd segA
-          python ../scripts/analysis/openfpl_compare.py chunks ../ref/chunk_v4_trees05 --variant openfpl=../preds/preds_real.parquet --variant openfpl_si=../preds/preds_si.parquet --season 2024-25 --max-gw 32
+          python ../scripts/analysis/openfpl_compare.py chunks ../ref/chunk_v4_trees05 --variant openfpl=../preds/preds_real.parquet --variant openfpl_si=../preds/preds_si.parquet --variant openfpl_si_code=../preds/preds_si_code.parquet --season 2024-25 --max-gw 32
           cd ..
           python -m scripts.analysis.ml_backtest score 'segA/chunk_*.preds.parquet' --pool --out segA/res.json
           python -m scripts.analysis.ml_backtest report segA/res.json --ref v4_trees05 --out segA/report.md
@@ -103,22 +109,29 @@ jobs:
         run: |
           mkdir -p segB
           cd segB
-          python ../scripts/analysis/openfpl_compare.py chunks ../ref/chunk_v4_trees05 --variant openfpl_si=../preds/preds_si.parquet --season 2025-26
+          python ../scripts/analysis/openfpl_compare.py chunks ../ref/chunk_v4_trees05 --variant openfpl_si=../preds/preds_si.parquet --variant openfpl_si_code=../preds/preds_si_code.parquet --season 2025-26
           cd ..
           python -m scripts.analysis.ml_backtest score 'segB/chunk_*.preds.parquet' --pool --out segB/res.json
           python -m scripts.analysis.ml_backtest report segB/res.json --ref v4_trees05 --out segB/report.md
           python scripts/analysis/openfpl_compare.py table segB/chunk_v4_trees05.preds.parquet segB/chunk_openfpl_si.preds.parquet --title "2025-26, stand-ins" --out segB/table_si.md
+          python scripts/analysis/openfpl_compare.py table segB/chunk_v4_trees05.preds.parquet segB/chunk_openfpl_si_code.preds.parquet --title "2025-26, stand-ins, code-keyed" --out segB/table_si_code.md
       - name: Pooled
         run: |
           python scripts/analysis/openfpl_compare.py pool segA/res.gw.parquet segB/res.gw.parquet --labels "2024-25 GW1-32" "2025-26" --variant openfpl_si --out pooled_si.md
           python scripts/analysis/openfpl_compare.py pool segA/res.gw.parquet --labels "2024-25 GW1-32" --variant openfpl_si --ref openfpl --out standin_effect.md
           python scripts/analysis/openfpl_compare.py pool segB/res.gw.parquet --labels "2025-26" --variant openfpl_si --out season_2025-26.md
-      - run: cat standin_effect.md pooled_si.md season_2025-26.md segA/table_real.md segA/table_si.md segB/table_si.md >> "$GITHUB_STEP_SUMMARY"
+          python scripts/analysis/openfpl_compare.py pool segA/res.gw.parquet segB/res.gw.parquet --labels "2024-25 GW1-32" "2025-26" --variant openfpl_si_code --out pooled_si_code.md
+          python scripts/analysis/openfpl_compare.py pool segB/res.gw.parquet --labels "2025-26" --variant openfpl_si_code --out season_2025-26_code.md
+          python scripts/analysis/openfpl_compare.py pool segA/res.gw.parquet segB/res.gw.parquet --labels "2024-25 GW1-32" "2025-26" --variant openfpl_si_code --ref openfpl_si --out code_effect.md
+      - run: cat standin_effect.md code_effect.md pooled_si.md pooled_si_code.md season_2025-26.md season_2025-26_code.md segA/table_real.md segB/table_si_code.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
           name: report
           path: |
-            *.md
+            standin_effect.md
+            code_effect.md
+            pooled_si*.md
+            season_*.md
             segA/*.md
             segB/*.md
             segA/res.json

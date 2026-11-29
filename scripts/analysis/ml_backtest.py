@@ -726,6 +726,14 @@ VARIANTS = {
     # goals, assists, clean sheets, goals conceded, saves, bonus and DC points each modelled and priced by
     # FPL's rules for the position; DC only from 2025-26), with production's availability multiplier
     "v4_components": {"features": V4, "post": "cop_prod", "tree_frac": 0.5, "model": "components"},
+    # the same with Poisson objectives for the counts and a logistic one for clean sheets
+    # (COMP_OBJECTIVES); "_mcw10" also lowers min_child_weight to 10 for the component models,
+    # since a Poisson or logistic hessian per row is ~mean or p(1-p), well under squared error's 1,
+    # so 40 asks for several times more rows per leaf
+    "v4_components_pois": {"features": V4, "post": "cop_prod", "tree_frac": 0.5, "model": "components",
+                           "comp_objective": "poisson"},
+    "v4_components_pois_mcw10": {"features": V4, "post": "cop_prod", "tree_frac": 0.5, "model": "components",
+                                 "comp_objective": "poisson", "comp_params": {"min_child_weight": 10}},
     # 2026-11-28, at the user's request: every set-aside idea that leaned positive on the pick metrics in
     # the earlier runs and can be served live, on top of production (v4_trees05): the 10-match window
     # and DC-points form (r1t20 runs 38669838927), promoted clubs' Championship stats and lineup
@@ -1048,6 +1056,32 @@ COMP_POINTS = {   # points per unit of each component, by position
 }
 COMP_POSITIONS = {"cs": ("GK", "DEF", "MID"), "gc2": ("GK", "DEF"), "saves3": ("GK",), "dcp": ("DEF", "MID", "FWD")}
 COMP_MAX_TREES = 600         # a cap per component model (eight models per fit)
+# Objectives per component for spec "comp_objective": "poisson": counts get a Poisson log link (always
+# non-negative, multiplicative in the inputs, fitted for skewed counts), the 0/1 clean sheet a logistic
+# one. Without it every component is squared error clipped at 0.
+COMP_OBJECTIVES = {
+    "poisson": {
+        "goals": ("count:poisson", "poisson-nloglik"),
+        "assists": ("count:poisson", "poisson-nloglik"),
+        "cs": ("binary:logistic", "logloss"),
+        "gc2": ("count:poisson", "poisson-nloglik"),
+        "saves3": ("count:poisson", "poisson-nloglik"),
+        "bonus": ("count:poisson", "poisson-nloglik"),
+        "dcp": ("count:poisson", "poisson-nloglik"),   # 0 or 2 points: Poisson still fits the mean
+    },
+}
+
+
+def _comp_params(p, comp, spec=None) -> dict:
+    """One component regressor's XGBoost params: the base params, the spec's "comp_params"
+    overrides, and its objective under spec "comp_objective" (COMP_OBJECTIVES)."""
+    spec = spec or {}
+    out = {**p, **(spec.get("comp_params") or {})}
+    mode = spec.get("comp_objective")
+    if mode:
+        objective, metric = COMP_OBJECTIVES[mode][comp]
+        out.update(objective=objective, eval_metric=metric)
+    return out
 DC_FIRST_SEASON = "2025-26"  # defensive-contribution points exist from here on
 
 
@@ -1099,7 +1133,7 @@ def _comp_other(train) -> dict:
             for pos in ("GK", "DEF", "MID", "FWD")}
 
 
-def _comp_es(train, valid, cols, p, frac=1.0):
+def _comp_es(train, valid, cols, p, frac=1.0, spec=None):
     import xgboost as xgb
     models, counts = {}, {}
     yc, vc = _minutes_class(train), _minutes_class(valid)
@@ -1112,14 +1146,15 @@ def _comp_es(train, valid, cols, p, frac=1.0):
         tk, vk = _comp_rows(train, comp), _comp_rows(valid, comp)
         if tk.sum() < 200 or vk.sum() < 50:
             continue                               # e.g. DC before any season had it: predicts 0
-        reg = xgb.XGBRegressor(n_estimators=COMP_MAX_TREES, early_stopping_rounds=PATIENCE, **p)
+        reg = xgb.XGBRegressor(n_estimators=COMP_MAX_TREES, early_stopping_rounds=PATIENCE,
+                               **_comp_params(p, comp, spec))
         reg.fit(train.loc[tk, cols], tu[comp][tk], eval_set=[(valid.loc[vk, cols], vu[comp][vk])], verbose=False)
         models[comp] = reg
         counts[comp] = max(1, int(round((reg.best_iteration + 1) * frac)))
     return models, counts
 
 
-def _comp_fit(frame, cols, p, counts):
+def _comp_fit(frame, cols, p, counts, spec=None):
     import xgboost as xgb
     models = {}
     cls = xgb.XGBClassifier(n_estimators=counts["cls"], **{**p, "objective": "multi:softprob", "num_class": 3})
@@ -1130,7 +1165,7 @@ def _comp_fit(frame, cols, p, counts):
         if comp == "cls":
             continue
         keep = _comp_rows(frame, comp)
-        reg = xgb.XGBRegressor(n_estimators=n, **p)
+        reg = xgb.XGBRegressor(n_estimators=n, **_comp_params(p, comp, spec))
         reg.fit(frame.loc[keep, cols], units[comp][keep], verbose=False)
         models[comp] = reg
     return models
@@ -1154,14 +1189,14 @@ def _comp_predict(models, frame, cols, other, ranges=None) -> np.ndarray:
 
 def _comp_fold(tr, va, te, both, cols, p, spec) -> tuple:
     frac = spec.get("tree_frac") or 1.0
-    models, counts = _comp_es(tr, va, cols, p, frac)
+    models, counts = _comp_es(tr, va, cols, p, frac, spec)
     ranges = {k: (0, n) for k, n in counts.items()}
     other = _comp_other(tr)
     pe = _comp_predict(models, te, cols, other, ranges)
     valid_rmse = float(np.sqrt(np.mean((_comp_predict(models, va, cols, other, ranges) - va["total_points"]) ** 2)))
     scale = len(both) / len(tr)
     refit = {k: min(max(1, int(n * scale)), 4000) for k, n in counts.items()}
-    pr = _comp_predict(_comp_fit(both, cols, p, refit), te, cols, _comp_other(both))
+    pr = _comp_predict(_comp_fit(both, cols, p, refit, spec), te, cols, _comp_other(both))
     info = {"best_iter": counts.get("goals", 0), "trained": counts.get("goals", 0), "n_refit": refit.get("goals", 0),
             "comp_trees": counts, "comp_refit_trees": refit, "comp_other": other,
             "valid_rmse_at_best": valid_rmse, "valid_rmse_min": valid_rmse, "argmin_valid": counts.get("goals", 0)}
@@ -1572,7 +1607,7 @@ def run_inseason(feats, spec, season, cols, params, present, name="", sink=None,
             print(f"  inseason {season} seed {seed}: best {n_reg}/{n_cls}", flush=True)
             continue
         if spec.get("model") == "components":
-            _, counts = _comp_es(tr, va, cols, p, spec.get("tree_frac") or 1.0)
+            _, counts = _comp_es(tr, va, cols, p, spec.get("tree_frac") or 1.0, spec)
             out = pd.Series(np.nan, index=cur.index)
             for start in range(int(gws[0]), int(gws[-1]) + 1, INSEASON_EVERY):
                 seen = feats[feats["season"].isin(pool) | ((feats["season"] == season) & (feats["GW"] < start))]
@@ -1581,7 +1616,8 @@ def run_inseason(feats, spec, season, cols, params, present, name="", sink=None,
                     continue
                 scale = len(seen) / len(tr)
                 block_counts = {k: min(max(1, int(n * scale)), 4000) for k, n in counts.items()}
-                out.loc[block.index] = _comp_predict(_comp_fit(seen, cols, p, block_counts), block, cols, _comp_other(seen))
+                out.loc[block.index] = _comp_predict(_comp_fit(seen, cols, p, block_counts, spec), block, cols,
+                                                     _comp_other(seen))
             finish(seed, out.to_numpy())
             print(f"  inseason {season} seed {seed}: component trees {counts}", flush=True)
             continue

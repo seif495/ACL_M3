@@ -49,3 +49,23 @@ def test_the_component_fold_runs_and_attackers_rank_by_goal_threat():
     fwd = te["position"].to_numpy() == "FWD"
     assert np.corrcoef(te.loc[fwd, "att"], pe[fwd])[0, 1] > 0.3
     assert abs(pe.mean() - te["total_points"].mean()) < 0.6
+
+
+def test_poisson_objectives_per_component():
+    spec = {"comp_objective": "poisson", "comp_params": {"min_child_weight": 10}}
+    goals = mb._comp_params({**mb.P}, "goals", spec)
+    assert goals["objective"] == "count:poisson" and goals["eval_metric"] == "poisson-nloglik"
+    assert goals["min_child_weight"] == 10
+    assert mb._comp_params({**mb.P}, "cs", spec)["objective"] == "binary:logistic"
+    assert mb._comp_params({**mb.P}, "goals")["objective"] == mb.P["objective"]   # no spec: squared error
+    assert set(mb.COMP_OBJECTIVES["poisson"]) == set(mb.COMP_POINTS)
+
+
+def test_the_poisson_component_fold_runs_and_keeps_the_level():
+    tr, va, te = _frame(seed=1), _frame(seed=2), _frame(seed=3)
+    spec = {"tree_frac": 0.5, "comp_objective": "poisson"}
+    pe, pr, info = mb._comp_fold(tr, va, te, pd.concat([tr, va]), COLS, {**mb.P}, spec)
+    assert np.isfinite(pe).all() and np.isfinite(pr).all() and (pe >= 0).all()
+    fwd = te["position"].to_numpy() == "FWD"
+    assert np.corrcoef(te.loc[fwd, "att"], pe[fwd])[0, 1] > 0.3
+    assert abs(pe.mean() - te["total_points"].mean()) < 0.6

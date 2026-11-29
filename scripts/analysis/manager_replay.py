@@ -392,7 +392,8 @@ def project_deadline(gameweek: int) -> Tuple[pd.DataFrame, pd.DataFrame, Dict[st
 
 def cmd_project(args) -> None:
     t0 = time.time()
-    history = pm.load_history()
+    # --live-csv: the season in progress (pipeline.current_season's FPL_YYYY_YYYY.csv), finished matches only
+    history = pm.load_history(live_csv=args.live_csv, live_season=args.season if args.live_csv else None)
     if args.season not in set(history["season"]):
         raise SystemExit(f"{args.season} isn't in {pm.HISTORY_CSV}")
     extras = None if args.model == "v3" else pm.load_extra_inputs(ratings_prior=False)
@@ -725,6 +726,8 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
     p.add_argument("--start-gws", "--start-gw", dest="start_gws", type=parse_gws, default=[1],
                    help="the plan's start gameweeks, e.g. 1,5,9,13 (projected from the earliest)")
     p.add_argument("--end-gw", type=int, default=None)
+    p.add_argument("--live-csv", default=None,
+                   help="the current season's CSV (pipeline.current_season), to replay the season in progress")
     p.add_argument("--horizon", type=int, default=HORIZON,
                    help="gameweeks projected at each deadline (production: %(default)s; more for the h5/h6 variants)")
     p.add_argument("--input-variants", action="store_true",

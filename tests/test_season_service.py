@@ -382,40 +382,45 @@ class TestQueryLayer(LiveDirTestCase):
         self.assertTrue(all(c.p_play == 1.0 for c in others))       # NaN chance in the CSV: no flag
 
     def _two_stars(self):
+        """Two attackers: the one in the position POSITION_FACTORS favours ("Up") predicted a little below
+        the other ("Down"), so only the correction puts him ahead."""
         self._write_predictions()
         rows = pd.read_csv(os.path.join(self.tmp.name, "next_gw_predictions.csv")).to_dict("records")
         rows = [r for r in rows if r["name"] != "Doubtful Star"]
-        # A midfielder predicted a little above a forward: the forward's factor puts him ahead
-        rows.append({**rows[0], "name": "Mid Star", "position": "MID", "team": "Spurs", "predicted_points": 10.2,
+        f = ss.POSITION_FACTORS
+        up, down = ("FWD", "MID") if f["FWD"] > f["MID"] else ("MID", "FWD")
+        up_raw = 10.0
+        down_raw = round(up_raw * f[up] / f[down] - 0.05, 2)         # above up_raw, below it once corrected
+        rows.append({**rows[0], "name": "Down Star", "position": down, "team": "Spurs", "predicted_points": down_raw,
                      "value": 45, "element": 900})
-        rows.append({**rows[0], "name": "Fwd Star", "position": "FWD", "team": "Wolves", "predicted_points": 10.0,
+        rows.append({**rows[0], "name": "Up Star", "position": up, "team": "Wolves", "predicted_points": up_raw,
                      "value": 45, "element": 901})
-        return rows
+        return rows, up, down, up_raw, down_raw
 
     def test_position_correction_decides_the_one_week_squad_but_not_what_is_shown(self):
-        rows = self._two_stars()
-        mid, fwd = ss.POSITION_FACTORS["MID"], ss.POSITION_FACTORS["FWD"]
-        self.assertGreater(10.0 * fwd, 10.2 * mid)                    # the case this test is about
+        rows, up, down, up_raw, down_raw = self._two_stars()
+        self.assertGreater(down_raw, up_raw)
+        self.assertGreater(up_raw * ss.POSITION_FACTORS[up], down_raw * ss.POSITION_FACTORS[down])
         selection, details = ss.predicted_selection(rows)
-        self.assertEqual(selection.captain.id, "Fwd Star")
+        self.assertEqual(selection.captain.id, "Up Star")
         by_id = {c.id: c for c in selection.starters}
-        self.assertAlmostEqual(by_id["Fwd Star"].points, 10.0 * fwd)
-        self.assertEqual(details["Fwd Star"]["predicted_points"], 10.0)
+        self.assertAlmostEqual(by_id["Up Star"].points, up_raw * ss.POSITION_FACTORS[up])
+        self.assertEqual(details["Up Star"]["predicted_points"], up_raw)
         res = ss.build_team_of_the_week(selection, details, "predicted", 4, 100.0)
         shown = {p["name"]: p["points"] for p in res["starters"]}
-        self.assertEqual((shown["Fwd Star"], shown["Mid Star"]), (10.0, 10.2))     # raw predictions on the page
-        self.assertAlmostEqual(res["total_points"], round(sum(shown.values()) + 10.0, 2))
+        self.assertEqual((shown["Up Star"], shown["Down Star"]), (up_raw, down_raw))   # raw predictions on the page
+        self.assertAlmostEqual(res["total_points"], round(sum(shown.values()) + up_raw, 2))
 
     def test_position_correction_can_be_turned_off(self):
-        rows = self._two_stars()
+        rows, *_ = self._two_stars()
         selection, details = ss.predicted_selection(rows, position_correction=False)
-        self.assertEqual(selection.captain.id, "Mid Star")
+        self.assertEqual(selection.captain.id, "Down Star")
         self.assertTrue(all(c.points == details[c.id]["predicted_points"] for c in selection.starters))
 
     def test_the_ml_manager_replay_starts_without_the_correction(self):
         from unittest import mock
         from scripts.analysis import manager_replay as rp
-        rows = pd.DataFrame(self._two_stars())
+        rows = pd.DataFrame(self._two_stars()[0])
         with mock.patch.object(ss, "predicted_selection", wraps=ss.predicted_selection) as spy:
             try:
                 rp.start_entry(rows, "2026-27", 4, "2026-08-22T10:00:00Z", rp.fm.DEFAULT_RULES)

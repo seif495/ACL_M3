@@ -38,15 +38,18 @@ FORM_LENGTH = 5
 BUDGET = opt.DEFAULT_BUDGET              # tenths
 # The one-week squad (predicted Team of the Week, the model's saved weekly pick, the builder) values each
 # candidate at his prediction times his position's factor: what predictions of 3+ points actually returned
-# by position in the replays' out-of-sample predictions, 2022-23..2025-26 (12,000 player-gameweeks),
-# relative to the overall level (a uniform scale can't change a one-week squad). Top attackers come in
-# under their predictions and defenders/keepers slightly over. Over 151 replayed gameweeks the corrected
-# squads scored +0.75 a gameweek [-0.18, +1.86], ahead in 3 of 4 seasons (2025-26, the first season with
-# defensive contributions, was -8: there the factors flip). The ML manager must not use it: in its
-# multi-week planner the same correction was reliably worse (-429 to -687 over 16 replay paths), so its
-# planner reads projections.csv untouched and the replay's first squad passes position_correction=False.
+# by position, relative to the overall level (a uniform scale can't change a one-week squad). Refit
+# 2026-11-30 on the seasons with defensive-contribution points only: the replays' out-of-sample predictions
+# for 2025-26 and 2026-27 GW1-11 (3,756 player-gameweeks; the 2026-27 model trained on every season up to
+# 2025-26, as production). Both seasons agree that defenders score more than predicted (1.13 / 1.07) and
+# forwards less (0.95 / 0.94), the opposite of the pre-2025 seasons the first fit (GK 0.97, DEF 0.97,
+# MID 1.01, FWD 1.05) leaned on. Fitted on one season and tested on the other, one-week squads gained
+# +1.29 a gameweek on 2025-26 (the old factors +0.03) and +1.82 on 2026-27's 11 gameweeks (the old ones
+# +2.00: too few weeks to separate them). Refit as 2026-27 goes on. The ML manager must not use it: in
+# its multi-week planner a position correction was reliably worse (-429 to -687 over 16 replay paths), so
+# its planner reads projections.csv untouched and the replay's first squad passes position_correction=False.
 # Shown points stay the raw predictions; the factors only decide the squad and the armband.
-POSITION_FACTORS = {"GK": 0.97, "DEF": 0.97, "MID": 1.01, "FWD": 1.05}
+POSITION_FACTORS = {"GK": 0.98, "DEF": 1.10, "MID": 0.97, "FWD": 0.95}
 
 PhotoFn = Callable[[str, Optional[str], Optional[int]], Optional[str]]
 

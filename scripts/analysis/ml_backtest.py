@@ -717,6 +717,14 @@ VARIANTS = {
     # validation-season picks scored most (_stop_trees)
     "v4_trees05": {"features": V4, "post": "cop_prod", "tree_frac": 0.5},
     "v4_stop_picks": {"features": V4, "post": "cop_prod", "stop": "picks"},
+    # 2026-11-30, ideas from the top public FPL models: OpenFPL's haul-weighted training (balanced
+    # weights over points bins per position, or their square root) and one model per position
+    # (OpenFPL, AIrsenal), each on top of production (v4_trees05)
+    "v4_haul": {"features": V4, "post": "cop_prod", "tree_frac": 0.5, "haul": "balanced"},
+    "v4_haul_sqrt": {"features": V4, "post": "cop_prod", "tree_frac": 0.5, "haul": "sqrt"},
+    "v4_pos": {"features": V4, "post": "cop_prod", "tree_frac": 0.5, "per_position": True},
+    "v4_pos_haul_sqrt": {"features": V4, "post": "cop_prod", "tree_frac": 0.5, "per_position": True,
+                         "haul": "sqrt"},
     # 2026-11-28, at the user's request: every set-aside idea that leaned positive on the pick metrics in
     # the earlier runs and can be served live, on top of production (v4_trees05): the 10-match window
     # and DC-points form (r1t20 runs 38669838927), promoted clubs' Championship stats and lineup
@@ -968,8 +976,8 @@ def _xgb_fold(tr, va, te, both, cols, p, spec, curve: bool, adjust=None) -> tupl
     metrics along the early-stopping fit (its predictions passed through `adjust`, the es tail
     shrink, when given) and the refit's top features."""
     import xgboost as xgb
-    m = xgb.XGBRegressor(n_estimators=NMAX, early_stopping_rounds=PATIENCE_FIT, **p)
-    m.fit(tr[cols], _target(tr, spec), sample_weight=_weights(tr, spec.get("halflife")),
+    m = _regressor(spec, n_estimators=NMAX, early_stopping_rounds=PATIENCE_FIT, **p)
+    m.fit(tr[cols], _target(tr, spec), sample_weight=_weights(tr, spec),
           eval_set=[(va[cols], _eval_target(va, spec))], verbose=False)
     valid = m.evals_result()["validation_0"]["rmse"]
     best = _patience_stop(valid, PATIENCE)
@@ -977,8 +985,8 @@ def _xgb_fold(tr, va, te, both, cols, p, spec, curve: bool, adjust=None) -> tupl
     dc_es, alpha_es = _dc_add(te, tr, spec)
     pe = m.predict(te[cols], iteration_range=(0, used)) + dc_es
     n_refit = _refit_trees(used, len(both), len(tr), spec)
-    m2 = xgb.XGBRegressor(n_estimators=n_refit, **p)
-    m2.fit(both[cols], _target(both, spec), sample_weight=_weights(both, spec.get("halflife")), verbose=False)
+    m2 = _regressor(spec, n_estimators=n_refit, **p)
+    m2.fit(both[cols], _target(both, spec), sample_weight=_weights(both, spec), verbose=False)
     dc_rf, alpha_rf = _dc_add(te, both, spec)
     pr = m2.predict(te[cols]) + dc_rf
     info = {"best_iter": best + 1, "used_trees": used, "trained": len(valid), "n_refit": n_refit,
@@ -1003,12 +1011,128 @@ def _xgb_fold(tr, va, te, both, cols, p, spec, curve: bool, adjust=None) -> tupl
     return pe, pr, info
 
 
-def _weights(df, halflife):
-    if not halflife:
+HAUL_BINS = [-np.inf, 0.5, 2.5, 4.5, 8.5, np.inf]   # 0, 1-2, 3-4, 5-8, 9+ points
+
+
+def haul_weights(df, mode: str) -> np.ndarray:
+    """OpenFPL-style weights that favour high returns (arXiv 2508.09992): per position, the target's
+    points bins get balanced weights (each bin counts as much in total), clipped at the 95th
+    percentile and rescaled to mean 1. mode "sqrt" takes their square root (milder)."""
+    y = df["total_points"].to_numpy(dtype=float)
+    pos = df["position"].to_numpy()
+    w = np.ones(len(df))
+    bins = np.digitize(y, HAUL_BINS[1:-1])
+    for p_ in np.unique(pos):
+        m = pos == p_
+        counts = np.bincount(bins[m], minlength=len(HAUL_BINS) - 1).astype(float)
+        present = counts > 0
+        per_bin = np.where(present, m.sum() / (present.sum() * np.maximum(counts, 1)), 0.0)
+        w[m] = per_bin[bins[m]]
+    w = np.minimum(w, np.percentile(w, 95))
+    if mode == "sqrt":
+        w = np.sqrt(w)
+    return w / w.mean()
+
+
+def _weights(df, spec):
+    """Sample weights: recency (spec "halflife", in seasons) times haul weighting (spec "haul")."""
+    halflife, haul = spec.get("halflife"), spec.get("haul")
+    if not halflife and not haul:
         return None
-    idx = df["season"].map({s: k for k, s in enumerate(SEASONS)}).astype(float)
-    w = 0.5 ** ((idx.max() - idx) / halflife)
-    return (w / w.mean()).to_numpy()
+    w = np.ones(len(df))
+    if halflife:
+        idx = df["season"].map({s: k for k, s in enumerate(SEASONS)}).astype(float)
+        w = w * (0.5 ** ((idx.max() - idx) / halflife)).to_numpy()
+    if haul:
+        w = w * haul_weights(df, haul)
+    return w / w.mean()
+
+
+class PerPositionRegressor:
+    """XGBRegressor's interface over one model per position (OpenFPL and AIrsenal model positions
+    separately; the production model shares one across positions). Rows are routed by the one-hot
+    position columns in X (pos_GK, ... with any suffix). Early stopping: each position's model runs
+    its own curve, and evals_result()/best_iteration give the pooled validation RMSE per tree count,
+    so the caller's single tree count applies to every position."""
+
+    def __init__(self, **kw):
+        self.kw, self.models, self._curve = kw, {}, None
+
+    @staticmethod
+    def _positions(X):
+        cols = {c.split("__")[0]: c for c in X.columns if c.split("__")[0] in ("pos_GK", "pos_DEF", "pos_MID", "pos_FWD")}
+        if len(cols) != 4:
+            raise ValueError(f"per-position model needs the four pos_* columns, found {sorted(cols)}")
+        out = np.full(len(X), "", dtype=object)
+        for name, col in cols.items():
+            out[X[col].to_numpy() > 0.5] = name[4:]
+        return out
+
+    def fit(self, X, y, sample_weight=None, eval_set=None, verbose=False):
+        import xgboost as xgb
+        pos = self._positions(X)
+        y = np.asarray(y, dtype=float)
+        w = None if sample_weight is None else np.asarray(sample_weight, dtype=float)
+        curves = {}
+        if eval_set:
+            Xv, yv = eval_set[0]
+            pv, yv = self._positions(Xv), np.asarray(yv, dtype=float)
+        for p_ in ("GK", "DEF", "MID", "FWD"):
+            m = pos == p_
+            if not m.any():
+                continue
+            model = xgb.XGBRegressor(**self.kw)
+            kw = {"sample_weight": None if w is None else w[m], "verbose": False}
+            if eval_set:
+                mv = pv == p_
+                kw["eval_set"] = [(Xv[mv], yv[mv])]
+            model.fit(X[m], y[m], **kw)
+            self.models[p_] = model
+            if eval_set:
+                curves[p_] = (np.asarray(model.evals_result()["validation_0"]["rmse"]), int(mv.sum()))
+        if curves:
+            length = max(len(c) for c, _ in curves.values())
+            total = sum(n for _, n in curves.values())
+            sq = sum(n * np.pad(c, (0, length - len(c)), mode="edge") ** 2 for c, n in curves.values())
+            self._curve = np.sqrt(sq / total)
+        return self
+
+    def evals_result(self):
+        return {"validation_0": {"rmse": list(self._curve)}}
+
+    @property
+    def best_iteration(self):
+        return int(np.argmin(self._curve))
+
+    def predict(self, X, iteration_range=None):
+        pos = self._positions(X)
+        out = np.zeros(len(X))
+        for p_, model in self.models.items():
+            m = pos == p_
+            if m.any():
+                rng = None
+                if iteration_range is not None:
+                    trees = model.get_booster().num_boosted_rounds()
+                    rng = (iteration_range[0], min(iteration_range[1], trees))
+                out[m] = model.predict(X[m], iteration_range=rng) if rng else model.predict(X[m])
+        return out
+
+    def get_booster(self):
+        models = self.models
+
+        class _Merged:
+            def get_score(self, importance_type="gain"):
+                total = {}
+                for model in models.values():
+                    for k, v in model.get_booster().get_score(importance_type=importance_type).items():
+                        total[k] = total.get(k, 0.0) + v
+                return total
+        return _Merged()
+
+
+def _regressor(spec, **kw):
+    import xgboost as xgb
+    return PerPositionRegressor(**kw) if spec.get("per_position") else xgb.XGBRegressor(**kw)
 
 
 def _patience_stop(curve, patience):
@@ -1362,8 +1486,8 @@ def run_inseason(feats, spec, season, cols, params, present, name="", sink=None,
             finish(seed, out.to_numpy())
             print(f"  inseason {season} seed {seed}: best {n_reg}/{n_cls}", flush=True)
             continue
-        m = xgb.XGBRegressor(n_estimators=NMAX, early_stopping_rounds=PATIENCE, **p)
-        m.fit(tr[cols], _target(tr, spec), sample_weight=_weights(tr, spec.get("halflife")),
+        m = _regressor(spec, n_estimators=NMAX, early_stopping_rounds=PATIENCE, **p)
+        m.fit(tr[cols], _target(tr, spec), sample_weight=_weights(tr, spec),
               eval_set=[(va[cols], _eval_target(va, spec))], verbose=False)
         best, _ = _stop_trees(m, va, tr, cols, int(m.best_iteration) + 1, spec)
         if spec.get("post") == "cop_fit":
@@ -1376,8 +1500,8 @@ def run_inseason(feats, spec, season, cols, params, present, name="", sink=None,
             if block.empty:
                 continue
             n = _refit_trees(best, len(seen), len(tr), spec)
-            m2 = xgb.XGBRegressor(n_estimators=n, **p)
-            m2.fit(seen[cols], _target(seen, spec), sample_weight=_weights(seen, spec.get("halflife")), verbose=False)
+            m2 = _regressor(spec, n_estimators=n, **p)
+            m2.fit(seen[cols], _target(seen, spec), sample_weight=_weights(seen, spec), verbose=False)
             out.loc[block.index] = m2.predict(block[cols]) + _dc_add(block, seen, spec)[0]
         finish(seed, out.to_numpy())
         print(f"  inseason {season} seed {seed}: best {best}", flush=True)

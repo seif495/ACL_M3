@@ -557,6 +557,7 @@ CURRENT_D = [f"{c}__d" for c in CURRENT]     # ... and built from points without
 CODE_COLS = CURRENT_C + CURRENT_D + ["total_points_d", "dc_pts", "dc_hat"]
 V4 = [f"{c}__v4" for c in pm.feature_columns("v4")]   # the production model's columns, built by pm
 KEEP =["season", "GW", "name", "position", "team", "fixture", "kickoff_time", "total_points", "minutes", "xP",
+        "goals_scored", "assists", "bonus", "goals_conceded", "saves", "defensive_contribution",
         "clean_sheets", "xpts"]
 
 
@@ -721,6 +722,10 @@ VARIANTS = {
     # times E[points | 1-59] and E[points | 60+]), with and without production's availability multiplier
     "v4_mins3": {"features": V4, "post": "cop_prod", "tree_frac": 0.5, "model": "mins3"},
     "v4_mins3_raw": {"features": V4, "tree_frac": 0.5, "model": "mins3"},
+    # 2026-11-30, after AIrsenal / FPL Review: points from components (minutes classifier for appearances;
+    # goals, assists, clean sheets, goals conceded, saves, bonus and DC points each modelled and priced by
+    # FPL's rules for the position; DC only from 2025-26), with production's availability multiplier
+    "v4_components": {"features": V4, "post": "cop_prod", "tree_frac": 0.5, "model": "components"},
     # 2026-11-28, at the user's request: every set-aside idea that leaned positive on the pick metrics in
     # the earlier runs and can be served live, on top of production (v4_trees05): the 10-match window
     # and DC-points form (r1t20 runs 38669838927), promoted clubs' Championship stats and lineup
@@ -1027,6 +1032,139 @@ def _mins_fold(tr, va, te, both, cols, p, spec) -> tuple:
     info = {"best_iter": counts["full"], "trained": counts["full"], "n_refit": refit_counts["full"],
             "mins_trees": counts, "mins_refit_trees": refit_counts,
             "valid_rmse_at_best": valid_rmse, "valid_rmse_min": valid_rmse, "argmin_valid": counts["full"]}
+    return pe, pr, info
+
+
+# The component points model (after AIrsenal and FPL Review): each scoring event predicted on its own
+# and converted to points by FPL's rules for the position; appearance points from the minutes classifier.
+COMP_POINTS = {   # points per unit of each component, by position
+    "goals": {"GK": 6, "DEF": 6, "MID": 5, "FWD": 4},
+    "assists": {"GK": 3, "DEF": 3, "MID": 3, "FWD": 3},
+    "cs": {"GK": 4, "DEF": 4, "MID": 1, "FWD": 0},
+    "gc2": {"GK": -1, "DEF": -1, "MID": 0, "FWD": 0},
+    "saves3": {"GK": 1, "DEF": 0, "MID": 0, "FWD": 0},
+    "bonus": {"GK": 1, "DEF": 1, "MID": 1, "FWD": 1},
+    "dcp": {"GK": 0, "DEF": 1, "MID": 1, "FWD": 1},      # dc_points are already in points (2 each)
+}
+COMP_POSITIONS = {"cs": ("GK", "DEF", "MID"), "gc2": ("GK", "DEF"), "saves3": ("GK",), "dcp": ("DEF", "MID", "FWD")}
+COMP_MAX_TREES = 600         # a cap per component model (eight models per fit)
+DC_FIRST_SEASON = "2025-26"  # defensive-contribution points exist from here on
+
+
+def component_targets(df) -> dict:
+    """Each component's realized units per row (NaN where it isn't defined)."""
+    out = {
+        "goals": df["goals_scored"].to_numpy(dtype=float),
+        "assists": df["assists"].to_numpy(dtype=float),
+        "cs": df["clean_sheets"].to_numpy(dtype=float),
+        "gc2": np.floor(df["goals_conceded"].to_numpy(dtype=float) / 2.0),
+        "saves3": np.floor(df["saves"].to_numpy(dtype=float) / 3.0),
+        "bonus": df["bonus"].to_numpy(dtype=float),
+        "dcp": dc_points_raw(df).to_numpy(dtype=float),
+    }
+    return out
+
+
+def _appearance_actual(df) -> np.ndarray:
+    m = df["minutes"].to_numpy(dtype=float)
+    return np.where(m >= 60, 2.0, np.where(m > 0, 1.0, 0.0))
+
+
+def component_points(units: dict, positions: np.ndarray, seasons: np.ndarray) -> np.ndarray:
+    """FPL points from component units (expected or realized) by position; DC only from DC_FIRST_SEASON."""
+    total = np.zeros(len(positions))
+    for comp, per in COMP_POINTS.items():
+        u = np.nan_to_num(np.asarray(units[comp], dtype=float))
+        if comp == "dcp":
+            u = np.where(seasons >= DC_FIRST_SEASON, u, 0.0)
+        total += u * np.vectorize(per.get)(positions)
+    return total
+
+
+def _comp_rows(df, comp):
+    keep = np.isin(df["position"].to_numpy(), COMP_POSITIONS.get(comp, ("GK", "DEF", "MID", "FWD")))
+    if comp == "dcp":
+        keep &= df["defensive_contribution"].notna().to_numpy()
+    return keep
+
+
+def _comp_other(train) -> dict:
+    """Per position, the mean points per appearance that the components don't explain (cards,
+    penalties, own goals, rule details), added in proportion to the chance of playing."""
+    units = component_targets(train)
+    explained = component_points(units, train["position"].to_numpy(), train["season"].to_numpy()) + _appearance_actual(train)
+    played = train["minutes"].to_numpy(dtype=float) > 0
+    resid = train["total_points"].to_numpy(dtype=float) - explained
+    return {pos: float(resid[played & (train["position"].to_numpy() == pos)].mean())
+            for pos in ("GK", "DEF", "MID", "FWD")}
+
+
+def _comp_es(train, valid, cols, p, frac=1.0):
+    import xgboost as xgb
+    models, counts = {}, {}
+    yc, vc = _minutes_class(train), _minutes_class(valid)
+    cls = xgb.XGBClassifier(n_estimators=COMP_MAX_TREES, early_stopping_rounds=PATIENCE,
+                            **{**p, "objective": "multi:softprob", "num_class": 3, "eval_metric": "mlogloss"})
+    cls.fit(train[cols], yc, eval_set=[(valid[cols], vc)], verbose=False)
+    models["cls"], counts["cls"] = cls, cls.best_iteration + 1
+    tu, vu = component_targets(train), component_targets(valid)
+    for comp in COMP_POINTS:
+        tk, vk = _comp_rows(train, comp), _comp_rows(valid, comp)
+        if tk.sum() < 200 or vk.sum() < 50:
+            continue                               # e.g. DC before any season had it: predicts 0
+        reg = xgb.XGBRegressor(n_estimators=COMP_MAX_TREES, early_stopping_rounds=PATIENCE, **p)
+        reg.fit(train.loc[tk, cols], tu[comp][tk], eval_set=[(valid.loc[vk, cols], vu[comp][vk])], verbose=False)
+        models[comp] = reg
+        counts[comp] = max(1, int(round((reg.best_iteration + 1) * frac)))
+    return models, counts
+
+
+def _comp_fit(frame, cols, p, counts):
+    import xgboost as xgb
+    models = {}
+    cls = xgb.XGBClassifier(n_estimators=counts["cls"], **{**p, "objective": "multi:softprob", "num_class": 3})
+    cls.fit(frame[cols], _minutes_class(frame), verbose=False)
+    models["cls"] = cls
+    units = component_targets(frame)
+    for comp, n in counts.items():
+        if comp == "cls":
+            continue
+        keep = _comp_rows(frame, comp)
+        reg = xgb.XGBRegressor(n_estimators=n, **p)
+        reg.fit(frame.loc[keep, cols], units[comp][keep], verbose=False)
+        models[comp] = reg
+    return models
+
+
+def _comp_predict(models, frame, cols, other, ranges=None) -> np.ndarray:
+    rng = ranges or {}
+    prob = models["cls"].predict_proba(frame[cols], iteration_range=rng.get("cls", (0, 0)))
+    pos, seasons = frame["position"].to_numpy(), frame["season"].to_numpy()
+    units = {}
+    for comp in COMP_POINTS:
+        if comp in models:
+            u = np.maximum(models[comp].predict(frame[cols], iteration_range=rng.get(comp, (0, 0))), 0.0)
+            units[comp] = np.where(np.isin(pos, COMP_POSITIONS.get(comp, ("GK", "DEF", "MID", "FWD"))), u, 0.0)
+        else:
+            units[comp] = np.zeros(len(frame))
+    play = prob[:, 1] + prob[:, 2]
+    appearance = prob[:, 1] * 1.0 + prob[:, 2] * 2.0
+    return appearance + component_points(units, pos, seasons) + play * np.vectorize(other.get)(pos)
+
+
+def _comp_fold(tr, va, te, both, cols, p, spec) -> tuple:
+    frac = spec.get("tree_frac") or 1.0
+    models, counts = _comp_es(tr, va, cols, p, frac)
+    ranges = {k: (0, n) for k, n in counts.items()}
+    other = _comp_other(tr)
+    pe = _comp_predict(models, te, cols, other, ranges)
+    valid_rmse = float(np.sqrt(np.mean((_comp_predict(models, va, cols, other, ranges) - va["total_points"]) ** 2)))
+    scale = len(both) / len(tr)
+    refit = {k: min(max(1, int(n * scale)), 4000) for k, n in counts.items()}
+    pr = _comp_predict(_comp_fit(both, cols, p, refit), te, cols, _comp_other(both))
+    info = {"best_iter": counts.get("goals", 0), "trained": counts.get("goals", 0), "n_refit": refit.get("goals", 0),
+            "comp_trees": counts, "comp_refit_trees": refit, "comp_other": other,
+            "valid_rmse_at_best": valid_rmse, "valid_rmse_min": valid_rmse, "argmin_valid": counts.get("goals", 0)}
     return pe, pr, info
 
 
@@ -1353,6 +1491,8 @@ def run_variant(feats: pd.DataFrame, name: str, spec: dict, sink: Sink = None) -
                 pe, pr, info = _hurdle_fold(tr, va, te, both, cols, p)
             elif spec.get("model") == "mins3":
                 pe, pr, info = _mins_fold(tr, va, te, both, cols, p, spec)
+            elif spec.get("model") == "components":
+                pe, pr, info = _comp_fold(tr, va, te, both, cols, p, spec)
             else:
                 adjust = (lambda raw, key=("es", seed): tail.shrink(key, te, raw)) if tail is not None else None
                 pe, pr, info = _xgb_fold(tr, va, te, both, cols, p, spec, curve=seed == SEEDS[0], adjust=adjust)
@@ -1430,6 +1570,20 @@ def run_inseason(feats, spec, season, cols, params, present, name="", sink=None,
                 out.loc[block.index] = _hurdle_predict(cls, reg, block, cols)
             finish(seed, out.to_numpy())
             print(f"  inseason {season} seed {seed}: best {n_reg}/{n_cls}", flush=True)
+            continue
+        if spec.get("model") == "components":
+            _, counts = _comp_es(tr, va, cols, p, spec.get("tree_frac") or 1.0)
+            out = pd.Series(np.nan, index=cur.index)
+            for start in range(int(gws[0]), int(gws[-1]) + 1, INSEASON_EVERY):
+                seen = feats[feats["season"].isin(pool) | ((feats["season"] == season) & (feats["GW"] < start))]
+                block = cur[(cur["GW"] >= start) & (cur["GW"] < start + INSEASON_EVERY)]
+                if block.empty:
+                    continue
+                scale = len(seen) / len(tr)
+                block_counts = {k: min(max(1, int(n * scale)), 4000) for k, n in counts.items()}
+                out.loc[block.index] = _comp_predict(_comp_fit(seen, cols, p, block_counts), block, cols, _comp_other(seen))
+            finish(seed, out.to_numpy())
+            print(f"  inseason {season} seed {seed}: component trees {counts}", flush=True)
             continue
         if spec.get("model") == "mins3":
             _, counts = _mins_es(tr, va, cols, p, spec.get("tree_frac") or 1.0)

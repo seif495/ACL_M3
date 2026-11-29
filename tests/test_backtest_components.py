@@ -1,0 +1,51 @@
+"""Tests for the component points model (model "components") in scripts/analysis/ml_backtest.py."""
+import numpy as np
+import pandas as pd
+
+from scripts.analysis import ml_backtest as mb
+
+
+def test_component_points_follow_fpl_rules():
+    units = {"goals": [1, 1, 1, 1], "assists": [1, 0, 0, 0], "cs": [1, 1, 1, 1], "gc2": [1, 1, 1, 1],
+             "saves3": [2, 0, 0, 0], "bonus": [3, 0, 0, 0], "dcp": [0, 2, 2, 2]}
+    pos = np.array(["GK", "DEF", "MID", "FWD"])
+    new = mb.component_points(units, pos, np.array(["2025-26"] * 4))
+    # GK: goal 6 + assist 3 + CS 4 - 1 + saves 2 + bonus 3; DEF: 6 + 4 - 1 + DC 2; MID: 5 + 1 + 2; FWD: 4 + 2
+    assert new.tolist() == [17, 11, 8, 6]
+    old = mb.component_points(units, pos, np.array(["2024-25"] * 4))
+    assert old.tolist() == [17, 9, 6, 4]                       # no DC points before 2025-26
+
+
+def _frame(n=2500, seed=0, season="2025-26"):
+    rng = np.random.default_rng(seed)
+    pos = rng.choice(["GK", "DEF", "MID", "FWD"], size=n, p=[0.1, 0.35, 0.4, 0.15])
+    att = rng.normal(size=n)
+    minutes = np.where(rng.uniform(size=n) < 0.7, 90, np.where(rng.uniform(size=n) < 0.5, 20, 0)).astype(float)
+    played = minutes > 0
+    goals = (rng.uniform(size=n) < np.clip(0.15 + 0.1 * att, 0, 1)) * played
+    df = pd.DataFrame({"att": att, "position": pos, "season": season, "minutes": minutes,
+                       "goals_scored": goals.astype(float), "assists": ((rng.uniform(size=n) < 0.1) * played).astype(float),
+                       "bonus": ((rng.uniform(size=n) < 0.1) * played * 2).astype(float),
+                       "clean_sheets": ((rng.uniform(size=n) < 0.3) * (minutes >= 60)).astype(float),
+                       "goals_conceded": (rng.poisson(1.2, size=n) * played).astype(float),
+                       "saves": np.where(pos == "GK", rng.poisson(3, size=n) * played, 0).astype(float),
+                       "defensive_contribution": np.where(pos == "GK", 0, rng.poisson(8, size=n) * played).astype(float)})
+    df["total_points"] = np.round(
+        mb.component_points(mb.component_targets(df), df["position"].to_numpy(), df["season"].to_numpy())
+        + mb._appearance_actual(df))
+    for p_ in ("GK", "DEF", "MID", "FWD"):
+        df[f"pos_{p_}"] = (df["position"] == p_).astype(float)
+    return df
+
+
+COLS = ["att", "pos_GK", "pos_DEF", "pos_MID", "pos_FWD"]
+
+
+def test_the_component_fold_runs_and_attackers_rank_by_goal_threat():
+    tr, va, te = _frame(seed=1), _frame(seed=2), _frame(seed=3)
+    pe, pr, info = mb._comp_fold(tr, va, te, pd.concat([tr, va]), COLS, {**mb.P}, {"tree_frac": 0.5})
+    assert len(pe) == len(pr) == len(te) and np.isfinite(pe).all() and np.isfinite(pr).all()
+    assert {"cls", "goals", "assists", "dcp"} <= set(info["comp_trees"])
+    fwd = te["position"].to_numpy() == "FWD"
+    assert np.corrcoef(te.loc[fwd, "att"], pe[fwd])[0, 1] > 0.3
+    assert abs(pe.mean() - te["total_points"].mean()) < 0.6

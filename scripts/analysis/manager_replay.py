@@ -480,7 +480,8 @@ def start_entry(predictions: pd.DataFrame, season: str, gameweek: int, deadline:
                 rules: fm.Rules, projections: Optional[pd.DataFrame] = None) -> Dict[str, Any]:
     """The first entry: the predicted Team of the Week at `gameweek` (as the ML manager's start),
     or with `projections` the squad planner.start_squad builds from it for the whole horizon."""
-    selection, details = ss.predicted_selection(predictions.to_dict("records"))
+    # the ML manager's first squad: no one-week position correction (season_service.POSITION_FACTORS)
+    selection, details = ss.predicted_selection(predictions.to_dict("records"), position_correction=False)
     pick = mr.build_picks(selection, details, season, gameweek, deadline, {}, archived_at=deadline,
                           model="replay")
     if projections is not None:

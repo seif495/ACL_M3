@@ -82,7 +82,7 @@ def build_picks(selection: opt.Selection, details: Dict[str, Dict[str, Any]], se
         d = details[c.id]
         return {
             "element": d.get("element"), "name": c.id, "position": c.position, "team": d["team"],
-            "cost": d.get("cost"), "predicted_points": round(float(c.points), 2), "role": role,
+            "cost": d.get("cost"), "predicted_points": round(ss.shown_points(c, details), 2), "role": role,
             "captain": c.id == selection.captain.id,
             "vice_captain": selection.vice_captain is not None and c.id == selection.vice_captain.id,
             "fixtures": list(fixture_ids.get(d["team"], [])), "opponents": d.get("opponents") or [],

@@ -36,6 +36,17 @@ STATUS_ORDER = {"i": 0, "s": 1, "d": 2, "u": 3, "n": 4}
 UNAVAILABLE = {"i", "s", "u", "n"}      # excluded from the predicted team of the week
 FORM_LENGTH = 5
 BUDGET = opt.DEFAULT_BUDGET              # tenths
+# The one-week squad (predicted Team of the Week, the model's saved weekly pick, the builder) values each
+# candidate at his prediction times his position's factor: what predictions of 3+ points actually returned
+# by position in the replays' out-of-sample predictions, 2022-23..2025-26 (12,000 player-gameweeks),
+# relative to the overall level (a uniform scale can't change a one-week squad). Top attackers come in
+# under their predictions and defenders/keepers slightly over. Over 151 replayed gameweeks the corrected
+# squads scored +0.75 a gameweek [-0.18, +1.86], ahead in 3 of 4 seasons (2025-26, the first season with
+# defensive contributions, was -8: there the factors flip). The ML manager must not use it: in its
+# multi-week planner the same correction was reliably worse (-429 to -687 over 16 replay paths), so its
+# planner reads projections.csv untouched and the replay's first squad passes position_correction=False.
+# Shown points stay the raw predictions; the factors only decide the squad and the armband.
+POSITION_FACTORS = {"GK": 0.97, "DEF": 0.97, "MID": 1.01, "FWD": 1.05}
 
 PhotoFn = Callable[[str, Optional[str], Optional[int]], Optional[str]]
 
@@ -410,11 +421,12 @@ def predicted_candidates(rows: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]
 
 def predicted_selection(rows: Iterable[Dict[str, Any]],
                         opponents: Optional[Dict[str, List[Dict[str, Any]]]] = None,
-                        codes: Optional[Dict[int, int]] = None) -> Tuple[opt.Selection, Dict[str, Dict[str, Any]]]:
+                        codes: Optional[Dict[int, int]] = None,
+                        position_correction: bool = True) -> Tuple[opt.Selection, Dict[str, Dict[str, Any]]]:
     """The predicted team of the week from prediction rows: (selection, details by name).
     Shared with pipeline.predict_next_gw, which saves it as the gameweek's pick, so the
     saved squad is the one the page showed. NotFoundError when no squad fits."""
-    pool, details = predicted_pool(rows, opponents, codes)
+    pool, details = predicted_pool(rows, opponents, codes, position_correction)
     try:
         return opt.best_squad(pool, budget=BUDGET), details
     except opt.InfeasibleError as exc:
@@ -423,9 +435,12 @@ def predicted_selection(rows: Iterable[Dict[str, Any]],
 
 def predicted_pool(rows: Iterable[Dict[str, Any]],
                    opponents: Optional[Dict[str, List[Dict[str, Any]]]] = None,
-                   codes: Optional[Dict[int, int]] = None) -> Tuple[List[opt.Candidate], Dict[str, Dict[str, Any]]]:
+                   codes: Optional[Dict[int, int]] = None,
+                   position_correction: bool = True) -> Tuple[List[opt.Candidate], Dict[str, Dict[str, Any]]]:
     """The optimiser's candidates from prediction rows, with the per-player details
-    (predicted_selection's input; services/team_builder solves it with its own constraints)."""
+    (predicted_selection's input; services/team_builder solves it with its own constraints).
+    position_correction: each candidate's value is his prediction times POSITION_FACTORS (the
+    one-week squad); details keep the raw prediction, which is what pages and saved picks show."""
     opponents, codes = opponents or {}, codes or {}
     pool, details = [], {}
     for r in predicted_candidates(rows):
@@ -435,8 +450,10 @@ def predicted_pool(rows: Iterable[Dict[str, Any]],
         value = _int_or_none(r["value"])
         team = str(r["team"])
         faces = opponents.get(team) if team in opponents else opponents_from_prediction(r)
+        raw = float(r["predicted_points"])
+        factor = POSITION_FACTORS.get(position, 1.0) if position_correction else 1.0
         pool.append(opt.Candidate(id=name, position=position, team=team,
-                                  points=float(r["predicted_points"]), cost=value,
+                                  points=raw * factor, cost=value,
                                   p_play=chance_of_playing(r.get("status"), r.get("chance_of_playing_next_round")),
                                   opponents=tuple(o["team"] for o in faces or [])))
         details[name] = {
@@ -448,8 +465,16 @@ def predicted_pool(rows: Iterable[Dict[str, Any]],
             "news": _str_or_none(r.get("news")),
             "element": _int_or_none(r.get("element")),
             "_code": codes.get(_int_or_none(r.get("element"))),
+            "predicted_points": raw,
         }
     return pool, details
+
+
+def shown_points(c: opt.Candidate, details: Dict[str, Dict[str, Any]]) -> float:
+    """The points a page shows for a candidate: his raw prediction when the pool kept one (the
+    optimiser's value can include POSITION_FACTORS), else the candidate's own (Dream Team)."""
+    raw = (details.get(c.id) or {}).get("predicted_points")
+    return float(raw) if raw is not None else float(c.points)
 
 
 def opponents_from_prediction(row: Dict[str, Any]) -> List[Dict[str, Any]]:
@@ -471,7 +496,7 @@ def build_team_of_the_week(selection: opt.Selection, details: Dict[str, Dict[str
             "name": c.id,
             "team": d["team"],
             "position": c.position,
-            "points": round(float(c.points), 2),
+            "points": round(shown_points(c, details), 2),
             "cost": d.get("cost"),
             "captain": c.id == selection.captain.id,
             "vice_captain": selection.vice_captain is not None and c.id == selection.vice_captain.id,
@@ -484,9 +509,9 @@ def build_team_of_the_week(selection: opt.Selection, details: Dict[str, Dict[str
 
     starters = [player(c) for c in selection.starters]
     bench = [player(c) for c in selection.bench]
-    total = sum(c.points for c in selection.starters)
+    total = sum(shown_points(c, details) for c in selection.starters)
     if mode == "predicted":
-        total += selection.captain.points
+        total += shown_points(selection.captain, details)
     costs = [p["cost"] for p in starters + bench]
     total_cost = round(sum(costs), 1) if costs and all(c is not None for c in costs) else None
     return {

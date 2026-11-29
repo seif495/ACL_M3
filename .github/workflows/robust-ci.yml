@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [robust20, robust20_hi]
+        variant: [robust20_eval3]
         season: ['2022-23', '2023-24', '2024-25', '2025-26']
         start: [1, 5, 9, 13]
     steps:

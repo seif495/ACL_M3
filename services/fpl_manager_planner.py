@@ -89,6 +89,10 @@ ROBUST_SIMS = 0
 ROBUST_PLAYER_NOISE = 0.15
 ROBUST_WEEK_NOISE = 0.05
 ROBUST_SEED = 2026
+# How the winner is chosen: 0 = most votes (ties: the better noiseless plan); N > 0 = FPL Review's "sim
+# evaluations": the N most-voted moves (and the noiseless plan's own) are re-solved without noise and the
+# best of them is played, so a fragile move is only dropped for a sturdier one that is nearly as good.
+ROBUST_EVAL_TOP = 0
 # Gameweeks (from this one) whose bench is weighted slot by slot like best_squad (first outfield
 # substitute BENCH_WEIGHTS[0], ...); later ones weight every outfield substitute by their mean,
 # which keeps the MILP smaller
@@ -812,16 +816,27 @@ def robust_solution(pool: Sequence[PoolPlayer], bank: int, free_transfers: int, 
         move = root_move(sim)
         votes[move] = votes.get(move, 0) + 1
     base_move = root_move(noiseless)
+    owned = {i for i, p in enumerate(pool) if p.owned}
+
+    def fixed(move):
+        sold, bought = move
+        try:
+            return solve_plan(pool, bank, free_transfers, rules, chip, time_limit, max_hits,
+                              require=(owned - sold) | bought, forbid=sold)
+        except opt.InfeasibleError:
+            return None
+
+    if ROBUST_EVAL_TOP > 0:
+        top = sorted(votes, key=lambda m: (-votes[m], m != base_move))[:ROBUST_EVAL_TOP]
+        if base_move in top:
+            return noiseless           # best without noise, and sturdy enough to be among the top voted
+        scored = [(sol, m) for sol, m in ((fixed(m), m) for m in top) if sol is not None]
+        return max(scored, key=lambda t: (t[0].objective, votes[t[1]]))[0] if scored else noiseless
     best = max(votes, key=lambda m: (votes[m], m == base_move))
     if best == base_move:
         return noiseless
-    sold, bought = best
-    owned = {i for i, p in enumerate(pool) if p.owned}
-    try:
-        return solve_plan(pool, bank, free_transfers, rules, chip, time_limit, max_hits,
-                          require=(owned - sold) | bought, forbid=sold)
-    except opt.InfeasibleError:
-        return noiseless
+    sol = fixed(best)
+    return sol if sol is not None else noiseless
 
 
 def _setup(current: Dict[str, Any], projections: pd.DataFrame, rules: Optional[Dict[str, Any]], gameweek: int,

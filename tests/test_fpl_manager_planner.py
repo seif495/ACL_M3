@@ -548,3 +548,10 @@ def test_robust_voting_can_overrule_a_fragile_move(monkeypatch):
     entry = plan(players)
     check_entry(entry)
     assert len(entry["transfers"]) == 1 and entry["transfers"][0]["in"]["element"] in (120, 121)
+
+
+def test_robust_re_scoring_keeps_the_plan_when_it_is_among_the_top_votes(monkeypatch):
+    players = {**SQUAD, **MARKET, 120: ("MID", "A", 45, 9.0)}
+    monkeypatch.setattr(planner, "ROBUST_SIMS", 6)
+    monkeypatch.setattr(planner, "ROBUST_EVAL_TOP", 3)
+    assert plan(players) == plan({**players}) and moves(plan(players)) == [(12, 120)]

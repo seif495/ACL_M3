@@ -113,7 +113,7 @@ function PredictionStrip({ prediction, position, emphasised }: { prediction: Car
   return (
     <Section
       title={`Next: gameweek ${prediction.gameweek}`}
-      aside="Model prediction"
+      aside="Pitch Me prediction"
       className={cn(emphasised && 'bg-brand/70')}
     >
       <div className="flex items-center gap-3">

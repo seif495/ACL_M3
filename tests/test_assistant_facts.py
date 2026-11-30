@@ -597,7 +597,7 @@ def test_injury_question_names_the_flag_and_adds_the_players_outlook(tmp_path):
     assert "Bukayo Saka (Arsenal): doubtful, 75% chance of playing" in body["ml_context"]
     assert f"GW{NEXT_GW} predicted points: 4.6 vs Chelsea (A)" in body["ml_context"]
     assert "FPL's availability flags and team news" in body["sources"]
-    assert any(s.startswith(f"GW{NEXT_GW} predictions") for s in body["sources"])
+    assert any(s.startswith(f"Pitch Me model's GW{NEXT_GW} predictions") for s in body["sources"])
     assert [c["type"] for c in body["cards"]] == ["player"]
 
 

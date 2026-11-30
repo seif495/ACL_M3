@@ -168,7 +168,7 @@ function Preview({ m }: { m: MatchPageResponse }) {
       {m.status === 'scheduled' && <MatchForecastCard fixtureId={m.id} />}
       {hasPredicted && (
         <section>
-          <SectionHeading as="h2" size="md" title="Players to watch" subtitle="The model's top predicted players for this match" />
+          <SectionHeading as="h2" size="md" title="Players to watch" subtitle="The Pitch Me model's top predicted players for this match" />
           <div className="grid gap-4 md:grid-cols-2">
             {sides.map(({ key, team }) => (
               <Card key={key} padded={false}>

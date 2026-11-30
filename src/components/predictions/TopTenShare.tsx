@@ -71,7 +71,7 @@ export function TopTenShare({ items, gameweek, positionLabel, weeks = 1, classNa
       eyebrow="Predicted points"
       subtitle={weeks > 1 ? 'Projected points over the coming gameweeks' : 'Expected FPL points next gameweek'}
       fileName={`pitch-me-top-10${gameweek && weeks === 1 ? `-gw${gameweek}` : ''}`}
-      shareText={`Who our model expects to score most${gameweek ? ` in gameweek ${gameweek}` : ''}.`}
+      shareText={`Who the Pitch Me model expects to score most${gameweek ? ` in gameweek ${gameweek}` : ''}.`}
       url="/predictions"
       className={className}
     >

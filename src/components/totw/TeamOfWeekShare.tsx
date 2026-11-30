@@ -52,7 +52,7 @@ export function TeamOfWeekShare({ team, className }: { team: TeamOfWeekResponse;
       fileName={predicted ? `pitch-me-team-of-the-week-gw${team.gameweek}` : `pitch-me-dream-team-gw${team.gameweek}`}
       shareText={
         predicted
-          ? `The XI our model expects to score most in gameweek ${team.gameweek} (${total}).`
+          ? `The XI the Pitch Me model expects to score most in gameweek ${team.gameweek} (${total}).`
           : `The best XI of gameweek ${team.gameweek} by actual FPL points (${total}).`
       }
       url={predicted ? '/team-of-the-week' : `/team-of-the-week?mode=actual&gw=${team.gameweek}`}

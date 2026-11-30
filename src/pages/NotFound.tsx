@@ -6,7 +6,7 @@ import { usePageMeta } from '../hooks/usePageMeta';
 const POPULAR = [
   { to: '/fixtures', label: 'Fixtures & results', hint: 'Every match by gameweek' },
   { to: '/table', label: 'League table', hint: 'Standings and form' },
-  { to: '/team-of-the-week', label: 'Team of the Week', hint: 'The model’s best XI' },
+  { to: '/team-of-the-week', label: 'Team of the Week', hint: 'The Pitch Me model’s best XI' },
   { to: '/predictions', label: 'Predictions', hint: 'Expected points next gameweek' },
   { to: '/players', label: 'Players', hint: 'Season leaders and profiles' },
   { to: '/assistant', label: 'Assistant', hint: 'Ask anything about FPL' },

@@ -149,7 +149,7 @@ FirstMessage: {str(is_first_message)}
 
         if ml_context:
             template += f"""
-### ML Predictions (XGBoost Forecast):
+### ML Predictions (the Pitch Me model's forecasts):
 {ml_context}
 """
 
@@ -235,7 +235,8 @@ FirstMessage: {str(is_first_message)}
 - When asked about "next gameweek" or "upcoming matches" or "who to pick", ALWAYS use ML Predictions if available.
 - Always distinguish between "Historical Stats" (from Knowledge Graph) and "ML Forecasts" (for next gameweek).
 - When discussing recent form for context, prefer {CURRENT_SEASON} stats so far; {_PREV_SEASON} is the most recent complete season.
-- Example: "Haaland has 5 goals so far in {CURRENT_SEASON}, and our ML model predicts 8.0 points in his next match vs Bournemouth."
+- Example: "Haaland has 5 goals so far in {CURRENT_SEASON}, and the Pitch Me model predicts 8.0 points in his next match vs Bournemouth."
+- The predictions come from the Pitch Me model, the site's own points model: call it that, never "XGBoost" or "our ML model".
 - If ML Predictions show Haaland with 8.03 predicted points, that is THE answer when asked "who should I pick" or "how many points will he get".
 - NEVER ignore ML Predictions when they are present - they are the most important data for future performance questions.
 - A ranked ML list is in order, best first. When you name a second choice or an alternative, it is the next entry in that order; for a position ("a midfield option"), it is that position's highest-ranked entry. Never skip a higher-ranked player for a better-known one, and never call a player "next" when someone is ranked between them.
@@ -284,12 +285,12 @@ Good: "Erling Haaland with 36 goals in the 2022-23 season." (direct answer with 
 
 User: "who will score next gameweek?" or "who should I pick?"
 IF ML PREDICTIONS ARE AVAILABLE:
-Good: "Pick Haaland: our ML model forecasts 8.0 points vs Bournemouth (Home), the top prediction this gameweek."
+Good: "Pick Haaland: the Pitch Me model forecasts 8.0 points vs Bournemouth (Home), the top prediction this gameweek."
 Bad: "Haaland scored 36 goals in the 2022-23 season." (WRONG - giving historical stats instead of predictions)
 
 User: "how many points do you think he's gonna earn?" (after discussing a player)
 IF ML PREDICTIONS ARE AVAILABLE:
-Good: "Our ML model forecasts Haaland will score 8.0 points in his next match vs Bournemouth at home."
+Good: "The Pitch Me model forecasts Haaland will score 8.0 points in his next match vs Bournemouth at home."
 Bad: "Based on historical stats, Haaland scored 36 goals in 2022-23..." (WRONG - giving old season stats instead of prediction)
 
 User: "forecasted points" or "predicted points"

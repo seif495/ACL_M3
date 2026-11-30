@@ -147,7 +147,7 @@ function CaptainPick() {
     >
       <PlayerAvatar name={top.player_name} src={avatars[top.player_name]} size={72} loading="eager" />
       <div className="min-w-0 flex-1">
-        <p className="text-micro font-semibold uppercase text-accent">Model&rsquo;s captain pick</p>
+        <p className="text-micro font-semibold uppercase text-accent">Pitch Me model&rsquo;s captain pick</p>
         <p className="truncate font-display text-h3 font-bold text-fg sm:text-h2" title={top.player_name}>
           {displayName(top.player_name, top.web_name)}
         </p>

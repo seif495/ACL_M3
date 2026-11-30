@@ -130,7 +130,7 @@ function Captains() {
         <>
           {captain && (
             <Card tone="brand" className="mb-4">
-              <p className="text-micro font-semibold uppercase text-fg-muted">The model&rsquo;s armband</p>
+              <p className="text-micro font-semibold uppercase text-fg-muted">The Pitch Me model&rsquo;s armband</p>
               <p className="mt-1 text-body text-fg">
                 Captain <strong>{displayName(captain.name, captain.web_name)}</strong>
                 {vice && (

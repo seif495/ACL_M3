@@ -84,7 +84,7 @@ export function LimePanel({ lime, top = 10, label }: LimePanelProps) {
 
       <dl className="mt-4 grid grid-cols-2 gap-px overflow-hidden rounded-md border border-line bg-line">
         <Stat label="Local model" value={points(lime.local_prediction)} detail="LIME’s prediction" />
-        <Stat label="Points model" value={points(lime.model_prediction)} detail="What it approximates" />
+        <Stat label="Pitch Me model" value={points(lime.model_prediction)} detail="What it approximates" />
         <Stat label="Intercept" value={points(lime.intercept)} detail="Local model’s starting point" />
         <Stat label="Local fit R²" value={r2.toFixed(2)} detail={fitQuality(r2)} />
       </dl>

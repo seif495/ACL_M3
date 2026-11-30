@@ -739,13 +739,25 @@ def double_blank_text(specials: Dict[int, Dict[str, List[str]]]) -> Optional[str
 
 
 MODEL_DESCRIPTION = (
-    "How the site's predicted points are made: a gradient-boosted tree model (five models averaged) trained on "
-    "every Premier League player-match since 2020-21. For each player and fixture it uses his form over the last "
+    "How the site's predicted points are made: the Pitch Me model, a gradient-boosted tree model (five models "
+    "averaged) trained on every Premier League player-match since 2020-21. For each player and fixture it uses "
+    "his form over the last "
     "3 and 6 matches and the season so far (minutes, starts, points, goals, assists, xG, xA, bonus, ICT), his "
     "team's and the opponent's attack and defence, home or away, rest days, his price and ownership, transfer "
     "trends, bookmakers' implied match chances once they are published, and FPL's availability flags. A doubtful "
     "player's points are scaled down and a ruled-out player gets 0. It predicts before the deadline, so it never "
     "knows the line-ups, and it gives an average: any single match can go far above or below it."
+)
+
+
+# The one-off head-to-head shown on /model (src/components/explain/ModelComparison.tsx; same numbers).
+MODEL_COMPARISON = (
+    "Against OpenFPL, the strongest open-source FPL model (its authors report accuracy comparable to a leading paid "
+    "forecast service), over 70 gameweeks neither had trained on (2024-25 GW1-32 and 2025-26): squads picked from "
+    "the Pitch Me model's predictions scored 68.1 points a gameweek against 60.7, ahead in 52 of the 70, and its "
+    "forecasts were more accurate in both seasons. Most of the lead came from 2025-26, where OpenFPL's Understat "
+    "inputs had to be estimated; on the 32 gameweeks with its real inputs the lead was 2.7 points, too small to be "
+    "sure of."
 )
 
 
@@ -782,6 +794,7 @@ def model_text(record: Optional[Dict[str, Any]], report: Optional[Dict[str, Any]
         lines.append(f"On held-out seasons the model's 20 highest-predicted players each gameweek averaged "
                      f"{own['top20_points']:.2f} points, against {baseline['top20_points']:.2f} for picking by "
                      "points per game.")
+    lines.append(MODEL_COMPARISON)
     lines.append("More on the Model insights page (/model), including the track record tab.")
     return "\n".join(lines)
 

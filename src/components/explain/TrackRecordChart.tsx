@@ -11,7 +11,7 @@ type Metric = 'top10' | 'mae' | 'squad';
 const METRICS: Array<{ key: Metric; label: string; blurb: string }> = [
   { key: 'top10', label: 'Top 10 picks', blurb: 'Real points scored by the ten players each forecast rated highest. Higher is better; the dash is the best ten players of the week.' },
   { key: 'mae', label: 'Forecast error', blurb: 'How far off the forecast was on average for players who played, in points. Lower is better.' },
-  { key: 'squad', label: 'Model’s squad', blurb: 'Points of the 15-man squad the model picked before the deadline, counted like FPL does, against the average manager.' },
+  { key: 'squad', label: 'Pitch Me model’s squad', blurb: 'Points of the 15-man squad the model picked before the deadline, counted like FPL does, against the average manager.' },
 ];
 
 const mean = (values: Array<number | null>): number | null => {
@@ -22,19 +22,19 @@ const mean = (values: Array<number | null>): number | null => {
 function seriesFor(metric: Metric, gws: TrackRecordGameweek[]): BarsSeries[] {
   if (metric === 'top10') {
     return [
-      { key: 'model', label: 'Model', tone: 'accent', values: gws.map((g) => g.top10?.model ?? null) },
+      { key: 'model', label: 'Pitch Me model', tone: 'accent', values: gws.map((g) => g.top10?.model ?? null) },
       { key: 'fpl', label: 'FPL’s forecast', tone: 'muted', values: gws.map((g) => g.top10?.fpl ?? null) },
       { key: 'best', label: 'Best possible ten', tone: 'mark', kind: 'dash', values: gws.map((g) => g.top10?.best ?? null) },
     ];
   }
   if (metric === 'mae') {
     return [
-      { key: 'model', label: 'Model', tone: 'accent', values: gws.map((g) => g.mae.model) },
+      { key: 'model', label: 'Pitch Me model', tone: 'accent', values: gws.map((g) => g.mae.model) },
       { key: 'fpl', label: 'FPL’s forecast', tone: 'muted', values: gws.map((g) => g.mae.fpl) },
     ];
   }
   return [
-    { key: 'model', label: 'Model’s squad', tone: 'accent', values: gws.map((g) => g.squad?.points ?? null) },
+    { key: 'model', label: 'Pitch Me model’s squad', tone: 'accent', values: gws.map((g) => g.squad?.points ?? null) },
     { key: 'average', label: 'Average manager', tone: 'muted', values: gws.map((g) => g.squad?.average ?? null) },
     { key: 'highest', label: 'Highest score', tone: 'mark', kind: 'dash', values: gws.map((g) => g.squad?.highest ?? null) },
   ];

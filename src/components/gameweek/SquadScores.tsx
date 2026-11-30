@@ -65,7 +65,7 @@ export function ModelSquadCard({ squad }: { squad: GameweekModelSquad }) {
   return (
     <Card>
       <SectionHeading
-        title="The model's squad"
+        title="The Pitch Me model's squad"
         subtitle={`Picked before the deadline, scored like FPL (${squad.formation}). Predicted ${squad.predicted_points.toFixed(1)}.`}
         as="h3"
         action={squad.live ? <Chip tone="warning">Live</Chip> : undefined}

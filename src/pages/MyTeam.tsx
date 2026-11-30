@@ -32,7 +32,7 @@ import { bigNumber, errorCopy, forgetTeamId, parseTeamId, readSavedTeamId, saveT
 export function MyTeam() {
   usePageMeta({
     title: 'My team',
-    description: 'Import your FPL team by its ID: see our model’s suggested XI, your squad’s predicted points and the best transfers to make.',
+    description: 'Import your FPL team by its ID: see the Pitch Me model’s suggested XI, your squad’s predicted points and the best transfers to make.',
   });
   const [params, setParams] = useSearchParams();
   const id = parseTeamId(params.get('id'));
@@ -77,7 +77,7 @@ export function MyTeam() {
       <PageHeader
         eyebrow={data ? `Gameweek ${data.gameweek}` : 'Your FPL team'}
         title="My team"
-        description="Import your Fantasy Premier League team by its ID to see the XI our model suggests, how your squad is projected to score and the transfers it would make."
+        description="Import your Fantasy Premier League team by its ID to see the XI the Pitch Me model suggests, how your squad is projected to score and the transfers it would make."
         actions={
           id != null ? (
             <Button variant="secondary" size="sm" onClick={switchTeam}>
@@ -169,7 +169,7 @@ export function MyTeam() {
               size="md"
               id="my-team-xi"
               title="Suggested team"
-              subtitle="The XI, captain and bench our model would pick from your 15 players"
+              subtitle="The XI, captain and bench the Pitch Me model would pick from your 15 players"
             />
             <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(18rem,1fr)]">
               <div className="min-w-0">

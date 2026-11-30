@@ -64,16 +64,17 @@ PAGES: Dict[str, Tuple[Optional[str], str]] = {
     "/teams": ("Clubs", "Every Premier League club this season: position, form, results, fixtures, squad and news."),
     "/insights": ("Insights", "FPL decision tools: the best captain options, differentials and budget picks, "
                   "this gameweek's transfers and price changes, and set-piece takers."),
-    "/my-team": ("My team", "Import your FPL team by its ID: see our model’s suggested XI, your squad’s predicted "
+    "/my-team": ("My team", "Import your FPL team by its ID: see the Pitch Me model’s suggested XI, your squad’s predicted "
                             "points and the best transfers to make."),
-    "/team-of-the-week": ("Team of the Week", "The highest-scoring FPL squad our model predicts for the next "
+    "/team-of-the-week": ("Team of the Week", "The highest-scoring FPL squad the Pitch Me model predicts for the next "
                                               "gameweek (£100m, 3 per club), how its past picks scored, each "
                                               "week's dream team, and a season-long team the model manages."),
     "/players": ("Players", "Season leaders and stats for every FPL player since 2020-21: points, goals, assists, "
                             "clean sheets and per-game rates."),
-    "/predictions": ("Predictions", "Expected FPL points for every player next gameweek from a machine-learning "
-                                    "model trained on every season since 2020-21, adjusted for availability."),
-    "/model": ("Model insights", "How the points model makes its predictions, explained with SHAP and LIME: what "
+    "/predictions": ("Predictions", "Expected FPL points for every player next gameweek from the Pitch Me model, "
+                                    "a machine-learning model trained on every season since 2020-21, adjusted for "
+                                    "availability."),
+    "/model": ("Model insights", "How the Pitch Me model makes its predictions, explained with SHAP and LIME: what "
                                  "drives this gameweek’s forecasts and why each player got his number."),
     "/assistant": ("Assistant", "Ask questions about FPL players, teams and seasons. Answers come from a knowledge "
                                 "graph of every season since 2020-21."),

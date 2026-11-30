@@ -269,7 +269,7 @@ function PlayerLookup() {
 }
 
 export function Predictions() {
-  usePageMeta({ title: "Predictions", description: "Expected FPL points for every player next gameweek from a machine-learning model trained on every season since 2020-21, adjusted for availability." });
+  usePageMeta({ title: "Predictions", description: "Expected FPL points for every player next gameweek from the Pitch Me model, a machine-learning model trained on every season since 2020-21, adjusted for availability." });
   const { mlAvailable, mlModelType } = useAppStore();
   const [selectedPosition, setSelectedPosition] = useState<string | undefined>(undefined);
   const [view, setView] = useState<View>('top');
@@ -354,7 +354,7 @@ export function Predictions() {
   if (!mlAvailable) {
     return (
       <Container>
-        <PageHeader eyebrow="Model forecasts" title="Predictions" />
+        <PageHeader eyebrow="Pitch Me model" title="Predictions" />
         <Card padded={false}>
           <EmptyState
             icon={<Info className="h-8 w-8" aria-hidden="true" />}
@@ -510,7 +510,7 @@ export function Predictions() {
           </>
         }
         title="Predictions"
-        description="Expected FPL points for the next gameweek from our machine-learning model, trained on every season since 2020-21 and adjusted for each player's chance of playing."
+        description="Expected FPL points for the next gameweek from the Pitch Me model, a machine-learning model trained on every season since 2020-21 and adjusted for each player's chance of playing."
         actions={
           <>
             <Chip tone="brand" icon={<Sparkles className="h-3 w-3 text-accent" aria-hidden="true" />} className="h-8 px-2.5">
@@ -677,7 +677,7 @@ export function Predictions() {
                 </li>
               )}
               <li>
-                <span className="font-semibold text-fg">xPts</span> is the model's expected points for the gameweek. Double gameweeks are summed.
+                <span className="font-semibold text-fg">xPts</span> is the Pitch Me model's expected points for the gameweek. Double gameweeks are summed.
               </li>
               {rangeLegend.length > 0 && (
                 <li>

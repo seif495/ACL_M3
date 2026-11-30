@@ -52,7 +52,8 @@ def build_sources(used: Dict[str, Any], *, current_season: str, predictions_game
     elif season:
         out.append(f"{season} season stats")
     if used.get("predictions"):
-        label = f"GW{predictions_gameweek} predictions" if predictions_gameweek else "next-gameweek predictions"
+        label = (f"Pitch Me model's GW{predictions_gameweek} predictions" if predictions_gameweek
+                 else "Pitch Me model's next-gameweek predictions")
         when = updated_label(predictions_mtime)
         # A run before the bookmakers' prices are collected: the numbers will move once they are in
         notes = ([f"updated {when}"] if when else []) + (["bookmakers' prices not in yet"] if odds_pending else [])

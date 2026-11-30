@@ -3,6 +3,7 @@ import type { ExplainPlayerHit, ExplainSummary } from '../../services/api';
 import { Card, SectionHeading } from '../ui';
 import { Beeswarm } from './Beeswarm';
 import { ImportanceBars, type ImportanceItem } from './ImportanceBars';
+import { ModelComparison } from './ModelComparison';
 import { ModelFacts } from './ModelFacts';
 import { PlayerChips } from './PlayerPicker';
 import { points } from './format';
@@ -84,6 +85,7 @@ export function ExplainOverview({ summary, onPickPlayer }: ExplainOverviewProps)
             </Card>
           )}
           <ModelFacts summary={summary} />
+          <ModelComparison />
           <HowToRead baseValue={summary.base_value} />
         </aside>
       </div>

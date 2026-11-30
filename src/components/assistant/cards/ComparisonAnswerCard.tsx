@@ -128,7 +128,7 @@ export function ComparisonAnswerCard({ card }: { card: ComparisonCardData }) {
   const predictionsSection = (pa || pb) && (
     <Section
       title={`Next gameweek${(pa ?? pb) ? ` · GW ${(pa ?? pb)!.gameweek}` : ''}`}
-      aside="Model prediction"
+      aside="Pitch Me prediction"
       className={cn(card.emphasis === 'prediction' && 'bg-brand/70')}
     >
       <div className="grid grid-cols-2 gap-3">

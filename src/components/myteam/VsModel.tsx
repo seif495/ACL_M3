@@ -39,7 +39,7 @@ export function VsModel({ history }: { history: MyTeamHistoryRow[] }) {
   const columns: Column<Row>[] = [
     { key: 'gameweek', header: 'GW', description: 'Gameweek', sortValue: (r) => r.gameweek, render: (r) => <span className="font-semibold tabular-nums">{r.gameweek}</span> },
     { key: 'you', header: 'You', description: 'Your points after hits', align: 'right', sortValue: (r) => r.you, render: (r) => <span className="font-semibold tabular-nums">{r.you}</span> },
-    { key: 'model', header: 'Model', description: 'The ML manager’s points after hits', align: 'right', sortValue: (r) => r.model, render: (r) => <span className="tabular-nums">{r.model}</span> },
+    { key: 'model', header: 'Pitch Me', description: 'The ML manager’s points after hits', align: 'right', sortValue: (r) => r.model, render: (r) => <span className="tabular-nums">{r.model}</span> },
     { key: 'avg', header: 'Avg', description: 'Average manager’s score', align: 'right', hideBelow: 'sm', sortValue: (r) => r.average, render: (r) => <span className="tabular-nums text-fg-muted">{r.average ?? '–'}</span> },
     { key: 'diff', header: '+/−', description: 'You minus the model', align: 'right', sortValue: (r) => r.you - r.model, render: (r) => <span className="tabular-nums">{signed(r.you - r.model)}</span> },
   ];
@@ -50,15 +50,15 @@ export function VsModel({ history }: { history: MyTeamHistoryRow[] }) {
         as="h2"
         size="md"
         id="my-vs-model"
-        title="You vs the model"
+        title="You vs the Pitch Me model"
         subtitle={`Points after hits since gameweek ${data.start_gameweek}, when the model started its own FPL team`}
       />
       <div className="space-y-4">
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <StatCard label="You" value={String(you)} detail={`${rows.length} gameweeks`} />
-          <StatCard label="The model" value={String(model)} detail={`${data.model} ML manager`} />
+          <StatCard label="Pitch Me model" value={String(model)} detail={`${data.model} ML manager`} />
           <StatCard
-            label={diff === 0 ? 'Level' : diff > 0 ? 'You’re ahead' : 'Model’s ahead'}
+            label={diff === 0 ? 'Level' : diff > 0 ? 'You’re ahead' : 'Pitch Me’s ahead'}
             value={signed(diff)}
             detail={`You won ${wins} of ${rows.length} gameweeks`}
             highlight={diff > 0}

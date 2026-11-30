@@ -133,7 +133,7 @@ function FixtureSection({
         </Card>
         <Card>
           <PanelHeading title="LIME: a local approximation">
-            LIME fits a simple weighted linear model to the points model’s outputs on{' '}
+            LIME fits a simple weighted linear model to the Pitch Me model’s outputs on{' '}
             {fixture.lime.num_samples.toLocaleString('en-GB')} perturbed copies of this player (features resampled from this
             gameweek’s players), so its weights describe the model’s behaviour near him. Unlike SHAP they don’t have to add up
             to the prediction, and a low R² means the approximation is rough.

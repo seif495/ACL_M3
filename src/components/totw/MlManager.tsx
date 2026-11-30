@@ -687,7 +687,7 @@ export function MlManager({
                   .filter(Boolean)
                   .join(' · ')}
                 fileName={`pitch-me-ml-manager-gw${gw.gameweek}`}
-                shareText={`The team our points model runs in the FPL game, gameweek ${gw.gameweek}.`}
+                shareText={`The team the Pitch Me model runs in the FPL game, gameweek ${gw.gameweek}.`}
                 url="/team-of-the-week?mode=manager"
               >
                 <ManagerPitch gw={shown} lineup={lineup} phase={phase} />
@@ -766,7 +766,7 @@ export function MlManager({
       </section>
 
       <p className="text-data text-fg-subtle">
-        Picked and managed by the points model ({view.model}) under the game’s rules since GW{view.start_gameweek}: a{' '}
+        Picked and managed by the Pitch Me model ({view.model}) under the game’s rules since GW{view.start_gameweek}: a{' '}
         {money(view.rules.budget)} budget, at most 3 players per club, up to {view.rules.max_free_transfers} free transfers
         banked, {view.rules.hit_cost} points for each extra transfer, and the usual chips. Its rank is among the managers who
         also started in GW{view.start_gameweek}.

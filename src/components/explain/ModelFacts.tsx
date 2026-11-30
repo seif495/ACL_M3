@@ -38,7 +38,7 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
 
 export function ModelFacts({ summary }: { summary: ExplainSummary }) {
   const { model } = summary;
-  const methods = [{ key: model.version, label: 'Points model' }, ...BASELINES].filter((m) => model.test_metrics[m.key]);
+  const methods = [{ key: model.version, label: 'Pitch Me model' }, ...BASELINES].filter((m) => model.test_metrics[m.key]);
   const trained = formatDate(model.trained_at);
   const generated = formatDateTime(summary.generated_at);
   const seasons = seasonRange(model.seasons);
@@ -48,7 +48,7 @@ export function ModelFacts({ summary }: { summary: ExplainSummary }) {
       <SectionHeading
         as="h2"
         size="md"
-        title="The model"
+        title="The Pitch Me model"
         subtitle={
           (model.members ?? 1) > 1
             ? `The average of ${model.members} gradient-boosted tree models (XGBoost) predicting each player’s points per fixture.`

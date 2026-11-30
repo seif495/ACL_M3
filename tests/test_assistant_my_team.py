@@ -215,7 +215,8 @@ def test_sources_line():
         current_season=CURRENT_SEASON, predictions_gameweek=10, predictions_mtime=1762416120.0,  # 2025-11-06 08:02 UTC
         projection_weeks=[10, 11, 12, 13], team_gameweek=9)
     assert out[0] == f"{CURRENT_SEASON} season stats"
-    assert out[1] in ("GW10 predictions (updated 6 Nov 08:02)", "GW10 predictions (updated 6 Nov 08:02 UTC)")
+    assert out[1] in ("Pitch Me model's GW10 predictions (updated 6 Nov 08:02)",
+                      "Pitch Me model's GW10 predictions (updated 6 Nov 08:02 UTC)")
     assert out[2:] == ["GW10-13 projections", "your team at the GW9 deadline", "the site's transfer planner"]
     assert answer_sources.build_sources({"team": True, "team_error": True}, current_season=CURRENT_SEASON) == []
 
@@ -291,7 +292,7 @@ def test_transfers_with_a_team_id_use_the_team_and_the_plan(extractor):
     assert body["cards"][0]["type"] == "pitch" and body["cards"][0]["variant"] == "my_team"
     assert "your team at the GW9 deadline" in body["sources"]
     assert "the site's transfer planner" in body["sources"]
-    assert any(s.startswith(f"GW{NEXT_GW} predictions") for s in body["sources"])
+    assert any(s.startswith(f"Pitch Me model's GW{NEXT_GW} predictions") for s in body["sources"])
     assert "My team" not in body["answer"]      # no hint: the team was used
 
 

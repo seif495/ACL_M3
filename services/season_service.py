@@ -558,7 +558,8 @@ def team_of_week_context(team: Dict[str, Any]) -> str:
         return f"- {p['name']} ({p['position']}, {p['team']}{price}){role}: {points}{' vs ' + versus if versus else ''}{flag}"
 
     head = (f"Predicted best FPL squad for gameweek {team['gameweek']} (picked by the optimiser from the "
-            f"points model: £{team['budget']:.1f}m budget, at most 3 players per club, captain's points count twice)"
+            f"Pitch Me model's predictions: £{team['budget']:.1f}m budget, at most 3 players per club, "
+            "captain's points count twice)"
             if predicted else
             f"Dream team for gameweek {team['gameweek']}: the best XI by actual FPL points (no budget or club limit)")
     lines = [f"{head}. Formation {team['formation']}.", "Starting XI:"]

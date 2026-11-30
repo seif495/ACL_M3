@@ -101,7 +101,7 @@ function PitchSkeleton() {
 }
 
 export function TeamOfTheWeek() {
-  usePageMeta({ title: "Team of the Week", description: "The highest-scoring FPL squad our model predicts for the next gameweek (£100m, 3 per club), how its past picks scored, each week's dream team, and a season-long team the model manages." });
+  usePageMeta({ title: "Team of the Week", description: "The highest-scoring FPL squad the Pitch Me model predicts for the next gameweek (£100m, 3 per club), how its past picks scored, each week's dream team, and a season-long team the model manages." });
   const [params, setParams] = useSearchParams();
   const view = parseView(params.get('mode'));
   const mode: TeamOfWeekMode = view === 'actual' ? 'actual' : 'predicted';
@@ -174,11 +174,11 @@ export function TeamOfTheWeek() {
         title="Team of the Week"
         description={
           view === 'predicted'
-            ? 'The highest-scoring XI our model expects next gameweek, picked like a real FPL squad: £100m, 3 players per club at most. It is a fresh squad every week with no transfer limit; the ML manager tab plays under the real rules.'
+            ? 'The highest-scoring XI the Pitch Me model expects next gameweek, picked like a real FPL squad: £100m, 3 players per club at most. It is a fresh squad every week with no transfer limit; the ML manager tab plays under the real rules.'
             : view === 'review'
               ? 'How the model’s pick for a past gameweek actually did: each player’s predicted and real FPL points, against the average FPL score.'
               : view === 'manager'
-                ? 'A season-long team run by our points model since GW9, under the game’s rules: a £100m budget, free transfers, hits and chips, ranked against the managers who started that week.'
+                ? 'A season-long team run by the Pitch Me model since GW9, under the game’s rules: a £100m budget, free transfers, hits and chips, ranked against the managers who started that week.'
                 : view === 'build'
                   ? 'Change the budget, lock players in, leave others out or fix a formation, and the optimiser re-picks the best predicted squad. See how it compares with the default team and the most-owned template.'
                   : 'The best-performing XI of a finished gameweek, by actual FPL points.'
@@ -316,7 +316,7 @@ export function TeamOfTheWeek() {
 
               <p className="text-data text-fg-subtle">
                 {mode === 'predicted'
-                  ? 'Picked by an optimiser from the points model’s next-gameweek predictions. Injured and suspended players are left out; doubtful players are marked in yellow.'
+                  ? 'Picked by an optimiser from the Pitch Me model’s next-gameweek predictions. Injured and suspended players are left out; doubtful players are marked in yellow.'
                   : 'Like FPL’s Dream Team: the best valid formation by points scored, with no budget or club limit.'}
               </p>
             </aside>

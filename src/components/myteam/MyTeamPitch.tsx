@@ -87,7 +87,7 @@ export function MyTeamPitch({
             .filter(Boolean)
             .join(' · ')}
           fileName={`pitch-me-my-team${gameweek ? `-gw${gameweek}` : ''}`}
-          shareText={`The XI our model suggests for my FPL team${gameweek ? ` in gameweek ${gameweek}` : ''}.`}
+          shareText={`The XI the Pitch Me model suggests for my FPL team${gameweek ? ` in gameweek ${gameweek}` : ''}.`}
           url="/my-team"
         >
           <XiPitch squad={squad} lineup={lineup} />

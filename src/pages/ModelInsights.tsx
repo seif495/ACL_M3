@@ -37,7 +37,7 @@ const retry = (failures: number, err: unknown) => !isNotFoundError(err) && !isSe
 export function ModelInsights() {
   usePageMeta({
     title: 'Model insights',
-    description: 'How the points model makes its predictions, explained with SHAP and LIME: what drives this gameweek’s forecasts and why each player got his number.',
+    description: 'How the Pitch Me model makes its predictions, explained with SHAP and LIME: what drives this gameweek’s forecasts and why each player got his number.',
   });
   const [params, setParams] = useSearchParams();
   const tabsRef = useRef<HTMLDivElement>(null);
@@ -117,9 +117,9 @@ export function ModelInsights() {
   return (
     <Container className="pb-10">
       <PageHeader
-        eyebrow={s ? `Gameweek ${s.gameweek} · ${s.season}` : 'Points model'}
+        eyebrow={s ? `Gameweek ${s.gameweek} · ${s.season}` : 'Pitch Me model'}
         title="Model insights"
-        description="Why the points model predicts what it does. SHAP splits every prediction into exact contributions from each feature; LIME checks it with a simple model fitted around one player."
+        description="Why the Pitch Me model predicts what it does. SHAP splits every prediction into exact contributions from each feature; LIME checks it with a simple model fitted around one player."
         actions={
           <ButtonLink to="/predictions" variant="secondary" size="sm" icon={<ListOrdered className="h-4 w-4" aria-hidden="true" />}>
             See the predictions

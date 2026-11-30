@@ -799,5 +799,7 @@ def test_sources_note_pending_prices():
 
     used = {"predictions": True}
     assert answer_sources.build_sources(used, current_season="2026-27", predictions_gameweek=11,
-                                        odds_pending=True) == ["GW11 predictions (bookmakers' prices not in yet)"]
-    assert answer_sources.build_sources(used, current_season="2026-27", predictions_gameweek=11) == ["GW11 predictions"]
+                                        odds_pending=True) == [
+        "Pitch Me model's GW11 predictions (bookmakers' prices not in yet)"]
+    assert answer_sources.build_sources(used, current_season="2026-27", predictions_gameweek=11) == [
+        "Pitch Me model's GW11 predictions"]

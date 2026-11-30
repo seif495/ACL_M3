@@ -164,7 +164,7 @@ function Recap({ page }: { page: GameweekResponse }) {
       )}
       {page.calls && (
         <section aria-labelledby="gw-calls">
-          <SectionHeading title="The model's calls" subtitle="Its predictions saved before the deadline, against what happened." id="gw-calls" />
+          <SectionHeading title="The Pitch Me model's calls" subtitle="Its predictions saved before the deadline, against what happened." id="gw-calls" />
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
             <CallList title="Best calls" subtitle="Backed by the model, and they delivered." players={page.calls.best} />
             <CallList title="Worst calls" subtitle="Backed by the model, and they fell short." players={page.calls.worst} />

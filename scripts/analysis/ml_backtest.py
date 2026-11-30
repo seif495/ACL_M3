@@ -526,6 +526,11 @@ G_OC_PLAYER = oc.PLAYER_FEATURES
 G_OC_STATUS = oc.STATUS_FEATURES
 G_ABS_FORM = [f"{c}_a" for c in FORM_A]
 G_ABS_FLAGS = ["absent_run", "since_return"]
+# 2026-12-01: who starts at the start of a season. Last season's last matches predict GW1 starts
+# badly (AUC 0.74 against 0.90 in season); last season's minutes share, a change of club and the
+# GW1 ownership and price ranks within the club and position lift it to 0.83 (leave-one-season-out).
+# All known before the deadline: the previous season, and this gameweek's pre-deadline ownership.
+G_START = ["prev_min_share", "moved_club", "new_to_pl_season", "own_rank_club_pos", "price_rank_club_pos"]
 G_ODDS = od.FEATURES
 G_ODDS_CLOSE = od.CLOSING_FEATURES
 G_MATCHUP = fs.MATCHUP_FEATURES
@@ -551,13 +556,32 @@ SQUADS = True             # run/score --no-squads skips the squad solves
 ENS = -1                  # `seed` of a seed-averaged table in the .gw.parquet files
 EXTRA =G_P90 + G_R10 + G_DC + G_MGR + G_ROT + G_EFL_TEAM + G_EFL_PLAYER + G_OC_SCHED + G_OC_PLAYER + G_OC_STATUS
 EXTRA += G_ABS_FORM + G_ABS_FLAGS + G_ODDS + G_ODDS_CLOSE + G_MATCHUP + G_RATINGS + G_TRANSFERS
-EXTRA += G_SNAP_AVAIL + G_SP + [sn.COP] + G_H2H
+EXTRA += G_SNAP_AVAIL + G_SP + [sn.COP] + G_H2H + G_START
 CURRENT_C = [f"{c}__c" for c in CURRENT]     # players keyed by FPL code
 CURRENT_D = [f"{c}__d" for c in CURRENT]     # ... and built from points without DC points
 CODE_COLS = CURRENT_C + CURRENT_D + ["total_points_d", "dc_pts", "dc_hat"]
 V4 = [f"{c}__v4" for c in pm.feature_columns("v4")]   # the production model's columns, built by pm
 KEEP =["season", "GW", "name", "position", "team", "fixture", "kickoff_time", "total_points", "minutes", "xP",
         "clean_sheets", "xpts"]
+
+
+def start_features(feats: pd.DataFrame) -> pd.DataFrame:
+    """G_START: the player's previous Premier League season (minutes share of 38 full matches, his
+    club at its end) against this row's club, and his ownership and price rank among his club's
+    players of his position this gameweek (1 = highest)."""
+    prev_of = {s: p for p, s in zip(SEASONS[:-1], SEASONS[1:])}
+    by = feats.sort_values("kickoff_time").groupby(["season", "name"]).agg(mins=("minutes", "sum"), club=("team", "last"))
+    by = by.reset_index().assign(season=lambda d: d["season"].map({p: s for s, p in prev_of.items()}))
+    by = by.dropna(subset=["season"]).set_index(["season", "name"])
+    key = pd.MultiIndex.from_frame(feats[["season", "name"]])
+    mins, club = by["mins"].reindex(key).to_numpy(), by["club"].reindex(key).to_numpy()
+    feats["prev_min_share"] = np.nan_to_num(mins / (38 * 90.0))
+    feats["new_to_pl_season"] = pd.isna(club).astype(float)
+    feats["moved_club"] = (~pd.isna(club) & (club != feats["team"].to_numpy())).astype(float)
+    grp = feats.groupby(["season", "GW", "team", "position"])
+    feats["own_rank_club_pos"] = grp["selected_rank__v4"].rank(ascending=False, method="min")
+    feats["price_rank_club_pos"] = grp["price"].rank(ascending=False, method="min")
+    return feats
 
 
 def cmd_features(args) -> None:
@@ -607,6 +631,7 @@ def cmd_features(args) -> None:
         "actual": round(float(g["total_points"].mean()), 3), "xpts": round(float(g["xpts"].mean()), 3),
         "corr": round(float(g["total_points"].corr(g["xpts"])), 3), "missing": round(float(g["xpts"].isna().mean()), 3)}))
     print(f"expected points per played match by season:\n{xp_check.to_string()}", flush=True)
+    feats = start_features(feats)
     feats = feats[feats["total_points"].notna()]
     feats = feats[list(dict.fromkeys(KEEP + CURRENT + EXTRA + SUBSETS + CODE_COLS + V4))].copy()
     for c in feats.columns:
@@ -716,6 +741,9 @@ VARIANTS = {
     # curve, below the RMSE stop (and refit_noscale gained +0.05): half the count, or the count whose
     # validation-season picks scored most (_stop_trees)
     "v4_trees05": {"features": V4, "post": "cop_prod", "tree_frac": 0.5},
+    # 2026-12-01: G_START, aimed at the first gameweeks (score them with the GW-bucketed table)
+    "v4_start": {"features": V4 + G_START, "post": "cop_prod", "tree_frac": 0.5},
+    "v4_start_efl": {"features": V4 + G_START + ["efl_min_share"], "post": "cop_prod", "tree_frac": 0.5},
     "v4_stop_picks": {"features": V4, "post": "cop_prod", "stop": "picks"},
     # 2026-11-28, at the user's request: every set-aside idea that leaned positive on the pick metrics in
     # the earlier runs and can be served live, on top of production (v4_trees05): the 10-match window

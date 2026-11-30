@@ -114,6 +114,12 @@ VARIANTS: Dict[str, Dict[str, Any]] = {
     # 2026-11-16: the first squad chosen over the planning horizon (planner.start_squad), not the
     # one-gameweek predicted Team of the Week
     "hstart": {"start": "horizon"},
+    # 2026-12-01: a season started at GW1 spent its first-half wildcard in GW2 to fix the GW1 draft
+    # (2026-27 replay), then had no rebuild left. chip_from: a chip can't be played before that
+    # gameweek (its window is otherwise unchanged)
+    "wc_from5": {"chip_from": {"wildcard": 5}},
+    "wc_from8": {"chip_from": {"wildcard": 8}},
+    "hstart_wc5": {"start": "horizon", "chip_from": {"wildcard": 5}},
     # 2026-11-28: every planner setting that leaned positive in the 12-path runs, together (the chip
     # model's half of the combination is chip_policy replay --calibrate --set ...)
     "combo_consts": {"set": {"TRANSFER_MARGIN": 0.5, "FT_END_VALUE": 3.0, "DECAY": 1.0,
@@ -569,6 +575,7 @@ def play_season(data: Dict[str, Any], variant: str, start_gw: int = 1, rules: fm
             else:
                 current = fm.squad_at_prices(state, prices[gw], rules)
                 chips = fm.chip_deadlines(rules, state["chips_used"], gw) if spec.get("chips", True) else {}
+                chips = {c: end for c, end in chips.items() if gw >= spec.get("chip_from", {}).get(c, 0)}
                 try:
                     args = (current, proj[proj["deadline_gw"] == gw].drop(columns="deadline_gw"), rules.to_dict(),
                             gw, chips)

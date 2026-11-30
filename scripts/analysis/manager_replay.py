@@ -163,6 +163,29 @@ def api_fixtures(rows: pd.DataFrame) -> Tuple[List[Dict[str, Any]], Dict[int, st
     return out, teams
 
 
+def add_upcoming_fixtures(fixtures: List[Dict[str, Any]], teams: Dict[int, str], fixtures_json: str,
+                          bootstrap_json: str) -> Tuple[List[Dict[str, Any]], set]:
+    """The season in progress: its rows hold finished matches only, so the last deadlines would see
+    fewer than `horizon` gameweeks ahead. Adds FPL's unfinished fixtures (the API's fixtures/ list,
+    team ids mapped by name through bootstrap-static's teams) and returns their gameweeks."""
+    with open(bootstrap_json, encoding="utf-8") as f:
+        names = {t["id"]: t["name"] for t in json.load(f)["teams"]}
+    with open(fixtures_json, encoding="utf-8") as f:
+        upcoming = json.load(f)
+    ids = {name: i for i, name in teams.items()}
+    have = {f["id"] for f in fixtures}
+    added, events = [], set()
+    for f in upcoming:
+        home, away = names.get(f.get("team_h")), names.get(f.get("team_a"))
+        if f["id"] in have or f.get("finished") or f.get("event") is None or home not in ids or away not in ids:
+            continue
+        added.append({"id": int(f["id"]), "event": int(f["event"]), "team_h": ids[home], "team_a": ids[away],
+                      "kickoff_time": f["kickoff_time"]})
+        events.add(int(f["event"]))
+    log(f"upcoming fixtures added: {len(added)} in gameweeks {sorted(events)}")
+    return fixtures + added, events
+
+
 def deadlines(rows: pd.DataFrame) -> Dict[int, pd.Timestamp]:
     """{gameweek: its deadline}: the first kickoff minus 90 minutes, as FPL sets it."""
     first = rows.groupby("GW")["kickoff_time"].min()
@@ -371,7 +394,8 @@ def project_deadline(gameweek: int) -> Tuple[pd.DataFrame, pd.DataFrame, Dict[st
     preds = pnp.score_rows(rows, j["predict_fn"], f"xgboost_{j['version']}")
     out = pnp.assemble_output(players, preds, by_team, gameweek, deadline.isoformat(), [])
     next_points = dict(zip(out["element"].astype(int), out["predicted_points"].astype(float)))
-    events = [{"id": g} for g in range(gameweek, gameweek + j.get("horizon", HORIZON)) if g in j["deadlines"]]
+    events = [{"id": g} for g in range(gameweek, gameweek + j.get("horizon", HORIZON))
+              if g in j["deadlines"] or g in j.get("upcoming_events", ())]
     variants: List[pd.DataFrame] = []
     on_rows = None
     if j.get("input_variants"):
@@ -415,12 +439,16 @@ def cmd_project(args) -> None:
     rows = history[history["season"] == args.season].copy()
     rows["element"] = rows["element"].astype(int)
     fixtures, teams = api_fixtures(rows)
+    upcoming_events: set = set()
+    if args.upcoming_fixtures:
+        fixtures, upcoming_events = add_upcoming_fixtures(fixtures, teams, *args.upcoming_fixtures)
     dl = deadlines(rows)
     base = None if args.model == "v3" else pm.load_extra_inputs(ratings_prior=True)
     snaps = base.snapshots if base is not None else sn.load_snapshots()
     _JOB.update(season=args.season, history=history, rows=rows, fixtures=fixtures, teams=teams, deadlines=dl,
                 status=snapshot_status(rows, snaps), extras=base, version=args.model, predict_fn=predict_fn,
                 horizon=args.horizon, input_variants=args.input_variants, rating_odds=rating_odds,
+                upcoming_events=upcoming_events,
                 odds=odds_collection(base.odds, history) if base is not None else None)
     gws = [g for g in sorted(dl) if min(args.start_gws) <= g <= (args.end_gw or 38)]
     results = {}
@@ -728,6 +756,9 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
     p.add_argument("--end-gw", type=int, default=None)
     p.add_argument("--live-csv", default=None,
                    help="the current season's CSV (pipeline.current_season), to replay the season in progress")
+    p.add_argument("--upcoming-fixtures", nargs=2, metavar=("FIXTURES_JSON", "BOOTSTRAP_JSON"), default=None,
+                   help="with --live-csv: FPL's fixtures/ and bootstrap-static/ answers, so the last deadlines "
+                        "still project the full horizon")
     p.add_argument("--horizon", type=int, default=HORIZON,
                    help="gameweeks projected at each deadline (production: %(default)s; more for the h5/h6 variants)")
     p.add_argument("--input-variants", action="store_true",

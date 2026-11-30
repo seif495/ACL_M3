@@ -366,3 +366,22 @@ def test_hstart_plays_a_season_and_a_failed_build_keeps_the_pick(monkeypatch):
         raise ValueError("no projections")
     monkeypatch.setattr(planner, "start_squad", broken)
     assert mrp.play_season(data, "hstart")["gameweeks"][0]["points"] == mrp.play_season(data, "default")["gameweeks"][0]["points"]
+
+
+def test_upcoming_fixtures_extend_the_season_in_progress(tmp_path):
+    """The season in progress: FPL's unfinished fixtures join the played ones (team ids mapped by
+    name), so the last deadlines still see the full horizon; finished or known fixtures, unscheduled
+    ones and unknown clubs are left out."""
+    played, teams = [{"id": 11, "event": 1, "team_h": 1, "team_a": 2, "kickoff_time": "2023-08-12T14:00:00Z"}], {1: "A", 2: "B"}
+    (tmp_path / "bootstrap.json").write_text(json.dumps({"teams": [{"id": 7, "name": "A"}, {"id": 8, "name": "B"},
+                                                                   {"id": 9, "name": "Z"}]}))
+    (tmp_path / "fixtures.json").write_text(json.dumps([
+        {"id": 11, "event": 1, "team_h": 7, "team_a": 8, "kickoff_time": "2023-08-12T14:00:00Z", "finished": True},
+        {"id": 21, "event": 2, "team_h": 8, "team_a": 7, "kickoff_time": "2023-08-19T14:00:00Z", "finished": False},
+        {"id": 31, "event": 3, "team_h": 7, "team_a": 9, "kickoff_time": "2023-08-26T14:00:00Z", "finished": False},
+        {"id": 41, "event": None, "team_h": 7, "team_a": 8, "kickoff_time": None, "finished": False}]))
+    fixtures, events = mrp.add_upcoming_fixtures(played, teams, str(tmp_path / "fixtures.json"),
+                                                 str(tmp_path / "bootstrap.json"))
+    assert events == {2}
+    assert [f["id"] for f in fixtures] == [11, 21]
+    assert fixtures[1] == {"id": 21, "event": 2, "team_h": 2, "team_a": 1, "kickoff_time": "2023-08-19T14:00:00Z"}

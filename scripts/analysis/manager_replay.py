@@ -120,6 +120,11 @@ VARIANTS: Dict[str, Dict[str, Any]] = {
     "wc_from5": {"chip_from": {"wildcard": 5}},
     "wc_from8": {"chip_from": {"wildcard": 8}},
     "hstart_wc5": {"start": "horizon", "chip_from": {"wildcard": 5}},
+    # 2026-12-01: the GW1 squad picked from predictions scaled by pre-season friendlies (ESPN and
+    # API-Football line-ups; data/analysis_gw1_friendly_ratio.csv, leave-one-season-out), half and
+    # full weight; the rest of the season is played as usual
+    "fr_start": {"start_ratio": "data/analysis_gw1_friendly_ratio.csv", "ratio_power": 0.5},
+    "fr_start1": {"start_ratio": "data/analysis_gw1_friendly_ratio.csv", "ratio_power": 1.0},
     # 2026-11-28: every planner setting that leaned positive in the 12-path runs, together (the chip
     # model's half of the combination is chip_policy replay --calibrate --set ...)
     "combo_consts": {"set": {"TRANSFER_MARGIN": 0.5, "FT_END_VALUE": 3.0, "DECAY": 1.0,
@@ -528,6 +533,17 @@ def start_entry(predictions: pd.DataFrame, season: str, gameweek: int, deadline:
                                     rules=rules, start_gameweek=gameweek)
 
 
+def scaled_first_predictions(preds: pd.DataFrame, season: str, path: str, power: float) -> pd.DataFrame:
+    """The first squad's predictions scaled by each player's pre-season factor (season, element,
+    ratio): how much his pre-season friendlies changed his chance of playing 60+ minutes in GW1
+    (2026-12-01 experiment). Players without one keep their prediction."""
+    r = pd.read_csv(os.path.join(ROOT, path))
+    r = dict(zip(r[r["season"] == season]["element"].astype(int), r[r["season"] == season]["ratio"]))
+    factor = preds["element"].astype(int).map(r).fillna(1.0) ** power
+    log(f"  {season} first squad: {int((factor != 1.0).sum())} predictions scaled by pre-season friendlies")
+    return preds.assign(predicted_points=preds["predicted_points"] * factor)
+
+
 def play_season(data: Dict[str, Any], variant: str, start_gw: int = 1, rules: fm.Rules = fm.DEFAULT_RULES,
                 time_limit: float = planner.SOLVE_TIME_LIMIT, decide=None, label: Optional[str] = None,
                 start=None) -> Dict[str, Any]:
@@ -567,6 +583,8 @@ def play_season(data: Dict[str, Any], variant: str, start_gw: int = 1, rules: fm
                 state = fm.new_state(season, rules, gw)
                 horizon_start = spec.get("start") == "horizon"
                 gw_preds = preds[preds["deadline_gw"] == gw]
+                if spec.get("start_ratio"):
+                    gw_preds = scaled_first_predictions(gw_preds, season, spec["start_ratio"], spec.get("ratio_power", 1.0))
                 gw_proj = proj[proj["deadline_gw"] == gw].drop(columns="deadline_gw")
                 if start is not None:
                     entry = start(gw_preds, gw_proj, season, gw, deadline, rules)

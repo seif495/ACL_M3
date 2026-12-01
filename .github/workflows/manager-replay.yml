@@ -37,6 +37,9 @@ on:
         description: 'Also score the input variants (odds filled from ratings, steadier form) by gameweeks ahead'
         type: boolean
         default: false
+      live_season:
+        description: 'The season in progress, if it is among the seasons (its finished gameweeks are replayed)'
+        default: ''
 
 # The inputs' defaults again, for a run without inputs
 env:
@@ -47,6 +50,7 @@ env:
   START_GWS: ${{ inputs.start_gws || '1,5,9,13' }}
   HORIZON: ${{ inputs.horizon || '4' }}
   INPUT_VARIANTS: ${{ inputs.input_variants && '--input-variants' || '' }}
+  LIVE_SEASON: ${{ inputs.live_season || '' }}
 
 jobs:
   seasons:
@@ -80,7 +84,18 @@ jobs:
       - name: Fetch bookmaker odds from football-data.co.uk
         if: env.MODEL == 'v4'
         run: python -m scripts.data.fetch_odds --no-fixtures || echo "::warning::odds fetch incomplete; the odds features may be empty"
-      - run: python -m scripts.analysis.manager_replay project --season '${{ matrix.season }}' --model "$MODEL" --start-gws "$START_GWS" --horizon "$HORIZON" $INPUT_VARIANTS --out 'proj_${{ matrix.season }}'
+      # The season in progress: its finished matches from the FPL API, plus FPL's unfinished fixtures so
+      # the last deadlines still project the full horizon
+      - name: The season in progress
+        if: matrix.season == env.LIVE_SEASON
+        run: |
+          python -m pipeline.current_season --out-dir data/live
+          curl -sf --retry 4 -A "Mozilla/5.0" -o fpl_fixtures.json https://fantasy.premierleague.com/api/fixtures/
+          curl -sf --retry 4 -A "Mozilla/5.0" -o fpl_bootstrap.json https://fantasy.premierleague.com/api/bootstrap-static/
+          csv=$(ls data/live/FPL_*.csv | head -1)
+          echo "season CSV: $csv"
+          echo "LIVE_ARGS=--live-csv $csv --upcoming-fixtures fpl_fixtures.json fpl_bootstrap.json" >> "$GITHUB_ENV"
+      - run: python -m scripts.analysis.manager_replay project --season '${{ matrix.season }}' --model "$MODEL" --start-gws "$START_GWS" --horizon "$HORIZON" $INPUT_VARIANTS $LIVE_ARGS --out 'proj_${{ matrix.season }}'
       - run: python -m scripts.analysis.manager_replay plan --proj 'proj_${{ matrix.season }}' --variants "$VARIANTS" --start-gws "$START_GWS" --out 'plan_${{ matrix.season }}.json'
       - uses: actions/upload-artifact@v4
         if: always()

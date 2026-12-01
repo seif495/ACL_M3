@@ -125,6 +125,11 @@ VARIANTS: Dict[str, Dict[str, Any]] = {
     # full weight; the rest of the season is played as usual
     "fr_start": {"start_ratio": "data/analysis_gw1_friendly_ratio.csv", "ratio_power": 0.5},
     "fr_start1": {"start_ratio": "data/analysis_gw1_friendly_ratio.csv", "ratio_power": 1.0},
+    # ... the half-weight draft without chip-timing noise (against nochips), and the bare squads
+    # with no transfers either (against hold): the draft's own value, before paths diverge
+    "fr_start_nochips": {"start_ratio": "data/analysis_gw1_friendly_ratio.csv", "ratio_power": 0.5, "chips": False},
+    "fr_start_hold": {"start_ratio": "data/analysis_gw1_friendly_ratio.csv", "ratio_power": 0.5,
+                      "set": {"TRANSFER_MARGIN": 1e6, "MAX_HITS_PER_GW": 0}, "chips": False},
     # 2026-11-28: every planner setting that leaned positive in the 12-path runs, together (the chip
     # model's half of the combination is chip_policy replay --calibrate --set ...)
     "combo_consts": {"set": {"TRANSFER_MARGIN": 0.5, "FT_END_VALUE": 3.0, "DECAY": 1.0,

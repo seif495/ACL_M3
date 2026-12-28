@@ -384,6 +384,8 @@ Production is one Ubuntu VM with 4 GB+ RAM (Azure for Students x86_64 now; Oracl
 - New runtime deps must ship linux/aarch64 wheels.
 - The backend image is built from the repo root, so the root `.dockerignore` must keep excluding `deploy/` (which holds `deploy/.env`).
 
+**On a PC** (since the Azure trial ended, 2026-12): `deploy/docker-compose.pc.yml` on top of the same compose file (project `fpl`, http://localhost:8088, `SITE_PORT`): `pipeline/scheduler.py` replaces the systemd timers, `WEEKLY_RETRAIN=0` keeps training off the PC, and the `public` profile's Tailscale Funnel gives a public address (Caddy trusts the tunnel's `X-Forwarded-For`, so rate limits see the visitor). The live data on Azure was lost with it: the ML manager's GW9-12 entries were restored from records and GW13-17 replanned from archived pre-deadline FPL feeds by `scripts/analysis/manager_rebuild.py` (`rebuilt` in each entry, noted on the page). Only the latest finished gameweek can be ranked in FPL's league, so older unranked ones stay unranked.
+
 The root `docker-compose.yml` is for local dev only (Neo4j + backend). Railway, Vercel and Aura configs were removed.
 
 ## Repo layout notes

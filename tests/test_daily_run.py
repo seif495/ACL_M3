@@ -124,3 +124,21 @@ def test_runs_record_their_start_and_pre_deadline_runs_skip_the_retrain(tmp_path
     calls.clear()
     monkeypatch.setattr("sys.argv", ["daily", "--live-dir", str(tmp_path)])
     assert daily.main() == 0 and calls[1]["allow_retrain"] is True
+
+
+def test_weekly_retrain_can_be_turned_off(monkeypatch):
+    """A site hosted on a PC in use (WEEKLY_RETRAIN=0) never trains by itself; --retrain still does."""
+    trained = []
+    monkeypatch.setattr(daily, "refresh_current_season", lambda live_dir, full: {"refreshed": False})
+    monkeypatch.setattr(daily, "_run_retrain", lambda force: trained.append(force) or {})
+    monkeypatch.setattr(daily, "_reload_backend", lambda: "ok")
+    monkeypatch.setattr(daily, "run_problems", lambda summary: [])
+    for module, name in (("pipeline.predict_next_gw", "predict_next_gameweek"),
+                         ("pipeline.ml_manager", "run"), ("pipeline.goal_events", "run")):
+        monkeypatch.setattr(f"{module}.{name}", lambda *a, **k: {})
+    monkeypatch.setenv("WEEKLY_RETRAIN", "0")
+    assert daily.run_daily("x")["retrain"].startswith("off") and trained == []
+    daily.run_daily("x", retrain=True)
+    monkeypatch.delenv("WEEKLY_RETRAIN")
+    daily.run_daily("x")
+    assert trained == [True, False]

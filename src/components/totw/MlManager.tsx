@@ -654,6 +654,13 @@ export function MlManager({
       )}
 
       <StatusBanner gw={gw} phase={phase} nextDeadline={view.next_deadline} jump={jump} />
+      {gw.rebuilt?.source === 'replanned' && (
+        <p className="text-data text-fg-muted">
+          The original GW{gw.gameweek} plan was lost when the site moved servers. This team was planned again afterwards
+          from FPL&apos;s data as archived on {formatDateTime(gw.rebuilt.captured_at)}, before the deadline, so it may
+          differ from the one shown at the time.
+        </p>
+      )}
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(18rem,1fr)]">
         <div className="min-w-0">

@@ -1035,6 +1035,9 @@ export interface MlManagerGameweek {
   result: MlManagerResult | null;
   /** Tenths: the squad at current prices, without the bank (summed from `now_cost` when absent). */
   team_value?: number;
+  /** Set when the saved entry was lost and entered again (scripts/analysis/manager_rebuild.py): the
+   *  real team from records, or one replanned from FPL's data as archived before the deadline. */
+  rebuilt?: { source: 'recorded' | 'replanned'; captured_at: string; rebuilt_at: string };
 }
 
 export interface MlManagerChipState {

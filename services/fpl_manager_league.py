@@ -249,15 +249,17 @@ def _save_cache(path: str, data: Dict[str, Any]) -> None:
 def league_rank(live_dir: str, gameweek: int, points: int, season: str = CURRENT_SEASON,
                 start_gameweek: int = ML_MANAGER_START_GW, client: Any = None,
                 delay: float = REQUEST_DELAY, sleep: Callable[[float], None] = time.sleep,
-                now: Optional[datetime] = None) -> Optional[Dict[str, Any]]:
+                now: Optional[datetime] = None, cached_only: bool = False) -> Optional[Dict[str, Any]]:
     """The rank of `points` (the manager's total after `gameweek`) in FPL's
     "Gameweek <start_gameweek>" league: {id, name, rank, size, percentile, gameweek,
     fetched_at}, or None when the lookup fails. Cached per (gameweek, points); the league id
-    and its size are cached too. `client` defaults to an FPLClient made (and closed) here."""
+    and its size are cached too. `client` defaults to an FPLClient made (and closed) here.
+    `cached_only` never asks FPL: its standings hold current totals, so an earlier gameweek's rank
+    can't be looked up any more."""
     path = cache_path(live_dir, season)
     cache = _load_cache(path)
     hit = cache["ranks"].get(str(int(gameweek)), {}).get(str(int(points)))
-    if hit:
+    if hit or cached_only:
         return hit
 
     own = client is None

@@ -206,3 +206,21 @@ def test_the_check_reports_a_captain_who_is_out_when_replanning_fails(live):
 def test_the_plan_summary_says_whether_its_solve_was_optimal(live):
     write_meta(live, 10)
     assert run(live, after(9))["plan"]["optimal"] is True
+
+
+def test_only_the_latest_finished_gameweek_is_ranked(live):
+    """FPL's standings are current totals: GW9 scored late, after GW10 finished, can't be ranked."""
+    asked = {}
+
+    def league_rank(live_dir, gw, total, season, start_gameweek, cached_only=False):
+        asked[gw] = cached_only
+        return None if cached_only else dict(LEAGUE)
+
+    write_meta(live, 10)
+    run(live, after(9))
+    write_meta(live, 11, finished={9, 10})
+    write_results(live, [9, 10])
+    ml_manager.run(str(live), now=after(10), fpl_context=lambda client: (fm.DEFAULT_RULES, lambda gw: {}),
+                   league_rank=league_rank)
+    assert asked == {9: True, 10: False}
+    assert entry(live, 9)["result"]["league"] is None and entry(live, 10)["result"]["league"]

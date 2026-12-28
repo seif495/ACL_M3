@@ -128,16 +128,20 @@ def _score(live_dir: str, season: str, rules: fm.Rules, start_gw: int, now: date
     the league rank where it's missing (also for gameweeks scored earlier)."""
     from services import fpl_manager_league as fl
     from services import model_review as mr
+    from services import season_service as ss
 
     league_rank = league_rank or fl.league_rank
     scored, ranked = [], []
     total = 0
+    # FPL's standings are the totals after the latest finished gameweek, so only that one can be ranked
+    latest = max((int(e["id"]) for e in ss.read_meta(season).get("events") or [] if e.get("finished")), default=0)
     for e in fm.load_entries(live_dir, season):
         status, gw = e.get("status"), int(e["gameweek"])
         if status == fm.SCORED and e.get("result"):
             result = e["result"]
             if result.get("league") is None:
-                league = league_rank(live_dir, gw, int(result["total"]), season, start_gameweek=start_gw)
+                league = league_rank(live_dir, gw, int(result["total"]), season, start_gameweek=start_gw,
+                                     cached_only=gw < latest)
                 if league is not None:
                     fm.save_entry(live_dir, {**e, "result": {**result, "league": league}}, now=now)
                     ranked.append(gw)
@@ -146,7 +150,8 @@ def _score(live_dir: str, season: str, rules: fm.Rules, start_gw: int, now: date
         if status != fm.LOCKED or not fm.ready_to_score(mr.event_info(gw, season)):
             break                                   # gameweeks are scored in order
         result = fm.score_live(e, season, previous_total=total)
-        result["league"] = league_rank(live_dir, gw, int(result["total"]), season, start_gameweek=start_gw)
+        result["league"] = league_rank(live_dir, gw, int(result["total"]), season, start_gameweek=start_gw,
+                                       cached_only=gw < latest)
         fm.save_entry(live_dir, {**e, "status": fm.SCORED, "result": result}, now=now)
         total = int(result["total"])
         scored.append(gw)

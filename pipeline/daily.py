@@ -225,7 +225,9 @@ def run_daily(live_dir: str = LIVE_DATA_DIR, force: bool = False, retrain: bool 
     # healthcheck alerts.
     errors = []
     try:
-        if allow_retrain or retrain:
+        if not retrain and os.getenv("WEEKLY_RETRAIN", "1") == "0":
+            summary["retrain"] = "off (WEEKLY_RETRAIN=0)"
+        elif allow_retrain or retrain:
             summary["retrain"] = _run_retrain(force=retrain)
         else:
             summary["retrain"] = "skipped (pre-deadline run)"

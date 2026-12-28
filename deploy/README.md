@@ -8,7 +8,7 @@ Everything runs on one VM with Docker Compose:
 | `backend` | FastAPI app (`api_main.py`) |
 | `neo4j` | Neo4j 5.26 Community, data in a Docker volume (not exposed publicly) |
 
-No Railway, Vercel or Aura needed. The graph can always be rebuilt from the CSVs in the repo, so the only thing worth backing up is `deploy/.env`.
+No Railway, Vercel or Aura needed. The graph can always be rebuilt from the CSVs in the repo, so what's worth backing up is `deploy/.env` and the `live_data` volume (see "Back up the season's data").
 
 Any Ubuntu 22.04/24.04 VM with **4 GB RAM** or more works, on x86_64 or arm64. Below are steps for Azure for Students (no credit card) and Oracle Cloud.
 
@@ -66,6 +66,34 @@ icacls path\to\fpl-vm_key.pem /inheritance:r /grant:r "$($env:USERNAME):R"
 > **Idle reclamation:** Oracle may reclaim *Always Free* instances that stay mostly idle for 7 days on accounts that haven't been upgraded. Upgrading the account to **Pay As You Go** stops this and also makes Ampere capacity easier to get. Always Free resources stay free after the upgrade, but set a budget alert to be safe.
 
 On Oracle the SSH user is `ubuntu` instead of `azureuser`, and with 12 GB+ RAM you can raise `NEO4J_HEAP=2G` and `NEO4J_PAGECACHE=1G` in `deploy/.env`.
+
+## 1c. Or host it on your own PC (Windows, Docker Desktop)
+
+The same containers, with `docker-compose.pc.yml` on top. It runs a `scheduler` container in place of
+the systemd timers (the same times; a run missed while the PC slept is made up once) and never
+retrains the model (`WEEKLY_RETRAIN=0`; train with the **ML train** workflow). The PC has to be on,
+awake and running Docker Desktop, above all in the two hours before a deadline.
+
+1. `deploy/.env` as in step 2, with `SITE_ADDRESS=localhost:8088` for now. `SITE_PORT` changes the port.
+2. Start the database, load it, then start everything (PowerShell, from the repo root):
+   ```powershell
+   $c = "-p","fpl","-f","deploy/docker-compose.yml","-f","deploy/docker-compose.pc.yml"
+   docker compose @c build
+   docker compose @c up -d --wait neo4j
+   docker compose @c run --rm --no-deps backend python load_data.py
+   docker compose @c up -d
+   ```
+   The site is on http://localhost:8088. The scheduler refreshes the season at once.
+3. A public address, free and without opening router ports (Tailscale Funnel). Log in once: the
+   `tunnel` service itself gives up after a minute without a login, so use a one-off container that
+   waits, and open the link it prints:
+   ```powershell
+   docker run -it --rm -v fpl_tailscale_state:/var/lib/tailscale --entrypoint sh tailscale/tailscale:stable -c 'tailscaled --tun=userspace-networking --state=/var/lib/tailscale/tailscaled.state --socket=/tmp/ts.sock >/tmp/d.log 2>&1 & sleep 3; tailscale --socket=/tmp/ts.sock up --hostname=pitchme'
+   ```
+   In Tailscale's admin console allow HTTPS certificates and Funnel. Then set `SITE_ADDRESS` in
+   `deploy/.env` to the `pitchme.<tailnet>.ts.net` name (links and previews use it) and run
+   `docker compose @c --profile public up -d --build`.
+4. Turn off sleep while plugged in, and turn on "Start Docker Desktop when you sign in".
 
 ## 2. Set up the VM
 
@@ -176,3 +204,16 @@ Once the VM works, shut these down in their own dashboards:
 - optionally, the Aura instance
 
 The repo no longer contains their configs.
+
+## Back up the season's data
+
+The `live_data` volume holds what can't be fetched again: the ML manager's saved entries, the model's
+picks, the player snapshots before each deadline and the page views. Copy it somewhere else now and
+then, and before a trial or a VM ends:
+
+```bash
+docker cp fpl-backend-1:/app/data/live ./live-backup
+```
+
+If it's lost, `scripts/analysis/manager_rebuild.py` can replan the ML manager's gameweeks from archived
+copies of FPL's feed; the entries say they were rebuilt.

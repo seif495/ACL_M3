@@ -1,3 +1,11 @@
+# Only a proxy on Caddy's own loopback is believed about a visitor's address: the Tailscale tunnel of
+# docker-compose.pc.yml. On a VM nothing connects from there.
+{
+	servers {
+		trusted_proxies static 127.0.0.1/32 ::1/128
+	}
+}
+
 # The app's page routes (src/App.tsx), shared by @route (index.html with 200) and @preview (link
 # previews for social apps). Keep it in sync with App.tsx and SITEMAP_ROUTES in vite.config.ts;
 # tests/test_seo.py checks services/seo.py describes every page here.
@@ -33,7 +41,10 @@
 
 	@backend path /api/* /health /ws /docs /openapi.json
 	handle @backend {
-		reverse_proxy backend:8000
+		reverse_proxy backend:8000 {
+			# The visitor, for the per-client rate limits: behind the PC setup's tunnel, the address it forwards
+			header_up X-Forwarded-For {client_ip}
+		}
 	}
 
 	handle {

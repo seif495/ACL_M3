@@ -1,0 +1,60 @@
+# Hosting on a Windows PC with Docker Desktop, on top of docker-compose.yml:
+#
+#   docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.pc.yml up -d --build
+#
+# The site is on http://localhost:8088 (this PC only; SITE_PORT in .env changes it). The `tunnel` service (Tailscale Funnel)
+# publishes it at https://<TS_HOSTNAME>.<tailnet>.ts.net without opening any port on the router.
+# `scheduler` replaces the VM's systemd timers. See "Hosting on your own PC" in deploy/README.md.
+services:
+  neo4j:
+    ports: !reset []
+
+  web:
+    environment:
+      SITE_ADDRESS: ":80"     # plain HTTP inside: the tunnel terminates HTTPS
+    ports: !override
+      - "127.0.0.1:${SITE_PORT:-8088}:80"
+
+  scheduler:
+    image: fpl-backend
+    pull_policy: never
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
+    command: ["python", "-m", "pipeline.scheduler"]
+    env_file: .env
+    environment:
+      NEO4J_URI: bolt://neo4j:7687
+      NEO4J_USER: neo4j
+      AVATAR_CACHE_PATH: /app/.cache/avatars.json
+      WEEKLY_RETRAIN: "0"     # too heavy for a PC in use: train in CI (the ML train workflow)
+    volumes:
+      - backend_cache:/app/.cache
+      - live_data:/app/data/live
+    depends_on:
+      backend:
+        condition: service_healthy
+
+  tunnel:
+    image: tailscale/tailscale:stable
+    profiles: ["public"]
+    restart: unless-stopped
+    network_mode: "service:web"    # so the funnel's target is 127.0.0.1:80
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
+    environment:
+      TS_HOSTNAME: ${TS_HOSTNAME:-pitchme}
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_USERSPACE: "true"
+      TS_AUTH_ONCE: "true"
+      TS_SERVE_CONFIG: /config/funnel.json
+    volumes:
+      - tailscale_state:/var/lib/tailscale
+      - ./tailscale:/config:ro
+    depends_on:
+      - web
+
+volumes:
+  tailscale_state:

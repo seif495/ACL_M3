@@ -517,3 +517,28 @@ def test_the_hit_limit_is_read_at_call_time(monkeypatch):
     assert plan(big)["hits"] == 1
     monkeypatch.setattr(planner, "MAX_HITS_PER_GW", 0)
     assert plan(big)["hits"] == 0
+
+
+def test_a_forward_at_home_gets_the_armband_but_nothing_else_changes():
+    # 108 (MID) predicted 9.1 against 109 (FWD) 9.0 at home
+    players = {**SQUAD, 108: ("MID", "H", 45, 9.1), 109: ("FWD", "A", 45, 9.0)}
+    proj = projections(players)
+    proj["home_fixtures"] = 0
+    away = plan(proj, home_forwards=True)
+    proj.loc[proj["element"] == 109, "home_fixtures"] = 1
+    default, home = plan(proj), plan(proj, home_forwards=True)
+    armband = lambda e: tuple(next(p["element"] for p in e["squad"] if p[k]) for k in ("captain", "vice_captain"))  # noqa: E731
+    assert armband(away) == armband(default) == (108, 109)     # My team's plans leave it off
+    assert armband(home) == (109, 108)
+    assert "Captain P109 (9.0), vice P108 (forwards at home tend to beat their prediction)" in home["reason"]
+    # the projected points count the captain's own prediction, not the bonus
+    assert home["projected_points"] == pytest.approx(default["projected_points"] - 0.1, abs=0.006)
+    assert home["transfers"] == default["transfers"] and home["chip"] == default["chip"]
+    assert ({(p["element"], p["role"], p["predicted_points"]) for p in home["squad"]}
+            == {(p["element"], p["role"], p["predicted_points"]) for p in default["squad"]})
+
+
+def test_a_projections_file_without_home_fixtures_changes_nothing():
+    players = {**SQUAD, 108: ("MID", "H", 45, 9.1), 109: ("FWD", "A", 45, 9.0)}
+    a, b = plan(players), plan(players, home_forwards=True)
+    assert a["squad"] == b["squad"] and a["reason"] == b["reason"]

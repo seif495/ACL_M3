@@ -655,6 +655,11 @@ def test_projections_cover_four_gameweeks_and_start_with_the_live_predictions(li
     assert rows.loc[("Fit Gunner", 10), "fixtures"] == 2
     assert rows.loc[("Blank Tiger", 10), "opponents"] == png.NO_FIXTURE_OPPONENT
     assert rows.loc[("Blank Tiger", 10), "fixtures"] == 0
+    homes = rows["home_fixtures"]
+    assert homes[("Blank Tiger", 10)] == 0 and (homes <= rows["fixtures"]).all()
+    # every match has one home side: over the clubs with a player here, as the fixture list says
+    by_team = png.gameweek_fixtures(HorizonClient().fixtures(), 10, png.team_name_map(HorizonClient().bootstrap()))
+    assert homes[("Fit Gunner", 10)] == sum(e["is_home"] for e in by_team["Arsenal"])
     assert rows.loc[("Injured Gunner", 10), "availability"] == 0.25
     assert rows.loc[("Doubtful Blue", 9), "availability"] == 0.5          # the chance itself, for the armband
     assert rows.loc[("Fit Gunner", 11), "now_cost"] == 100 and rows.loc[("Fit Gunner", 11), "web_name"] == "Fit Gunner"

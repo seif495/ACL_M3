@@ -253,8 +253,8 @@ def cmd_plan(args):
             by_team = pnp.gameweek_fixtures(fixtures, gw, pnp.team_name_map(boot))
             opponents = {t: [{"team": e["opponent"], "home": bool(e["is_home"])} for e in es]
                          for t, es in by_team.items()}
-            # The manager's first squad has no one-week position correction (as in manager_replay)
-            selection, details = ss.predicted_selection(preds.to_dict("records"), opponents, position_correction=False)
+            # The manager's first squad has no one-week bonus for forwards at home (as in manager_replay)
+            selection, details = ss.predicted_selection(preds.to_dict("records"), opponents, home_correction=False)
             deadline = cs.next_event(boot)["deadline_time"]
             pick = mr.build_picks(selection, details, season, gw, deadline,
                                   {t: [int(e["fixture_id"]) for e in es] for t, es in by_team.items()},

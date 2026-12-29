@@ -143,6 +143,26 @@ def play_probability(chance: float) -> float:
     return 1.0
 
 
+# Forwards at home score more than the model predicts: in every season of the replays' out-of-sample
+# predictions (2022-23..2026-27 GW17) one predicted 3+ points scored about 0.75 more (0.70 without
+# Haaland), against 0.10 away, and no other position has such a gap. FORWARD_HOME_BONUS is fitted on
+# all five seasons (0.29-0.47 with one left out), over the level every player's error shares; it fades
+# in up to FORWARD_HOME_FULL_POINTS, so fringe forwards aren't lifted. For one-gameweek decisions only
+# (the weekly team, the ML manager's armband): in the multi-week planner's transfers the same
+# correction gained nothing (-59 points over 19 replay paths).
+FORWARD_HOME_BONUS = 0.38
+FORWARD_HOME_FULL_POINTS = 3.0
+
+
+def forward_home_bonus(position: str, points: float, home_share: float) -> float:
+    """What to add to a player's predicted points for a one-gameweek decision: FORWARD_HOME_BONUS for a
+    forward at home, else 0. `home_share` is the share of his fixtures this gameweek at home (0.5 for
+    a double with one of each); `points` already carry his availability, so a player who is out gets 0."""
+    if position != "FWD" or not home_share > 0 or not points > 0:
+        return 0.0
+    return FORWARD_HOME_BONUS * min(home_share, 1.0) * min(points / FORWARD_HOME_FULL_POINTS, 1.0)
+
+
 def captain_bonus(captain: Candidate, vice: Optional[Candidate]) -> float:
     """Expected extra points from the armband: the captain's points count twice, and when
     he doesn't play the vice-captain's do instead. `points` already include each player's

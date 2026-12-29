@@ -8,7 +8,9 @@ pipeline.daily after the predictions, since it plans from their projections.csv.
 Each run:
   1. Saves FPL's rules (bootstrap-static) for the season; the saved copy is used when the API
      is down.
-  2. Creates the first entry (ML_MANAGER_START_GW) from the model's saved pick for it.
+  2. Creates the first entry (ML_MANAGER_START_GW) from the model's saved pick for it, rebuilt
+     from projections.csv for ML_MANAGER_START_HORIZON gameweeks. If that fails, the saved pick
+     starts the season and the step reports the failure.
   3. Locks every planned gameweek whose deadline has passed. A gameweek whose deadline passed
      with no plan plays the previous team again (rollover), as FPL does.
   4. Scores the locked gameweeks FPL has finished and checked, and ranks the running total in
@@ -32,7 +34,7 @@ from typing import Any, Dict, List, Optional
 
 import pandas as pd
 
-from config.settings import ML_MANAGER_SEASON, ML_MANAGER_START_GW
+from config.settings import ML_MANAGER_SEASON, ML_MANAGER_START_GW, ML_MANAGER_START_HORIZON
 from pipeline.current_season import LIVE_DATA_DIR
 from services import fpl_manager as fm
 
@@ -96,6 +98,37 @@ def _add_opponents(entry: Dict[str, Any], opponents: Dict[str, List[Dict[str, An
 
 def _passed(deadline: Optional[str], now: datetime) -> bool:
     return fm.deadline_passed({"deadline": deadline}, now)
+
+
+def _start(live_dir: str, season: str, rules: fm.Rules, start_gw: int, horizon: int, prices: Dict[int, int],
+           web_names: Optional[Dict[str, str]], opponents_for, now: datetime) -> Any:
+    """Step 2: whether the first entry exists, or "failed: ..." when the squad for `horizon`
+    gameweeks couldn't be built and the model's one-gameweek pick was saved instead."""
+    failure = []
+
+    def build(pick: Dict[str, Any]) -> Dict[str, Any]:
+        try:
+            from services.fpl_manager_planner import start_squad
+
+            projections = pd.read_csv(os.path.join(live_dir, PROJECTIONS_NAME))
+            built = start_squad({**pick, "gameweek": start_gw}, projections, rules.to_dict(), horizon)
+            if opponents_for is not None:
+                opponents = opponents_for(start_gw)
+                for p in built["players"]:
+                    p.setdefault("opponents", opponents.get(p.get("team"), []))
+            entry = fm.start_entry_from_pick(built, now=now, rules=rules, start_gameweek=start_gw)
+            errors = fm.validate_entry(fm.new_state(season, rules, start_gw), entry, rules, prices)
+            if errors:
+                raise ValueError(f"it breaks the rules: {errors[:10]}")
+            return built
+        except Exception as exc:  # noqa: BLE001 - the saved pick can always start the season
+            logger.exception("Couldn't build the first squad for %s gameweeks; using the saved pick", horizon)
+            failure.append(f"failed: no squad for {horizon} gameweeks, the one-gameweek pick starts: {exc}"[:300])
+            return pick
+
+    entry = fm.ensure_start_entry(live_dir, season, start_gw, now=now, web_names=web_names, rules=rules,
+                                  build=build if horizon > 1 else None)
+    return failure[0] if failure else entry is not None
 
 
 def _lock_and_roll_over(live_dir: str, season: str, rules: fm.Rules, deadlines: Dict[int, str],
@@ -166,7 +199,7 @@ def _plan_next(live_dir: str, season: str, rules: fm.Rules, meta: Dict[str, Any]
         return {"status": "skipped: no deadline ahead"}
     gw = int(gw)
     if gw <= start_gw:
-        return {"status": f"skipped: GW{gw} uses the model's saved pick"}
+        return {"status": f"skipped: GW{gw} is the first squad (see start)"}
     entries = [e for e in fm.load_entries(live_dir, season) if e.get("status") != fm.PLANNED]
     if not entries or int(entries[-1]["gameweek"]) != gw - 1:
         return {"status": f"skipped: GW{gw - 1} isn't locked yet"}
@@ -232,7 +265,8 @@ def _check_next(live_dir: str, season: str, meta: Dict[str, Any], status: pd.Dat
 
 def run(live_dir: str = LIVE_DATA_DIR, client=None, now: Optional[datetime] = None,
         season: str = ML_MANAGER_SEASON, start_gameweek: int = ML_MANAGER_START_GW,
-        fpl_context=None, planner=None, league_rank=None) -> Dict[str, Any]:
+        fpl_context=None, planner=None, league_rank=None,
+        start_horizon: int = ML_MANAGER_START_HORIZON) -> Dict[str, Any]:
     """One pass of the cycle (see the module docstring). Never raises; returns a summary."""
     now = now or datetime.now(timezone.utc)
     meta = _read_json(os.path.join(live_dir, "meta.json"))
@@ -253,10 +287,9 @@ def run(live_dir: str = LIVE_DATA_DIR, client=None, now: Optional[datetime] = No
         summary["rules"] = "saved copy"
 
     steps = [
-        ("start", lambda: fm.ensure_start_entry(
-            live_dir, season, start_gameweek, now=now,
-            web_names=dict(zip(status["name"], status["web_name"])) if "web_name" in status else None,
-            rules=rules) is not None),
+        ("start", lambda: _start(live_dir, season, rules, start_gameweek, start_horizon, prices,
+                                 dict(zip(status["name"], status["web_name"])) if "web_name" in status else None,
+                                 opponents_for, now)),
         ("lock", lambda: _lock_and_roll_over(live_dir, season, rules, deadlines, prices, now)),
         ("score", lambda: _score(live_dir, season, rules, start_gameweek, now, league_rank)),
         ("plan", lambda: _plan_next(live_dir, season, rules, meta, prices, opponents_for, start_gameweek,

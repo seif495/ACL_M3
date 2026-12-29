@@ -36,7 +36,9 @@ Files, in $LIVE_DATA_DIR/ml_manager/<season>/:
   league_cache.json  ranks in FPL's "Gameweek 9" league (services/fpl_manager_league).
 
 The manager starts in ML_MANAGER_START_GW (GW9 2026-27) with the v4 squad the pipeline saved
-before that deadline (model_picks/<season>/gw09.json, start_entry_from_pick). The plans come
+before that deadline (model_picks/<season>/gw09.json, start_entry_from_pick). A later start
+gets a squad chosen for ML_MANAGER_START_HORIZON gameweeks instead (ensure_start_entry's
+`build`, pipeline/ml_manager). The plans come
 from services/fpl_manager_planner and the daily run is pipeline/ml_manager.
 get_manager_view builds the /api/ml-manager payload (one gameweek at a time, by default the one
 being played). Nothing here makes network calls.
@@ -705,7 +707,7 @@ def start_entry_from_pick(pick: Dict[str, Any], deadline: Optional[str] = None, 
             "name": p.get("name"), "web_name": p.get("web_name") or web_names.get(p.get("name")),
             "position": ss.normalize_position(p.get("position")), "team": p.get("team"),
             "now_cost": int(round(float(p["cost"]) * 10)), "predicted_points": p.get("predicted_points"),
-            "fixtures": p.get("fixtures") or [], "opponents": p.get("opponents") or [],
+            **{key: p[key] for key in ("fixtures", "opponents") if p.get(key) is not None},
         }
     starters = [int(p["element"]) for p in rows if p.get("role") == "starter"]
     bench = [int(p["element"]) for p in rows if p.get("role") == "bench"]
@@ -717,7 +719,9 @@ def start_entry_from_pick(pick: Dict[str, Any], deadline: Optional[str] = None, 
                         rules=rules, model=model, now=now)
     spent = sum(p["purchase_price"] for p in entry["squad"])
     entry["planned_at"] = pick.get("archived_at") or entry["planned_at"]
-    entry["reason"] = (f"Starting squad: the {model} model's GW{gameweek} pick "
+    weeks = int((pick.get("start") or {}).get("horizon") or 1)     # planner.start_squad's
+    chosen = f"best squad for GW{gameweek}-{gameweek + weeks - 1}" if weeks > 1 else f"GW{gameweek} pick"
+    entry["reason"] = (f"Starting squad: the {model} model's {chosen} "
                        f"({spent / 10:.1f}m, {entry['bank_after'] / 10:.1f}m in the bank)")
     return entry
 
@@ -989,16 +993,27 @@ def read_pick(live_dir: str, season: str, gameweek: int) -> Optional[Dict[str, A
 
 def ensure_start_entry(live_dir: str, season: str = ML_MANAGER_SEASON, start_gameweek: int = ML_MANAGER_START_GW,
                        now: Optional[datetime] = None, web_names: Optional[Dict[str, str]] = None,
-                       rules: Rules = DEFAULT_RULES) -> Optional[Dict[str, Any]]:
+                       rules: Rules = DEFAULT_RULES,
+                       build: Optional[Callable[[Dict[str, Any]], Dict[str, Any]]] = None) -> Optional[Dict[str, Any]]:
     """Create or refresh the first entry from the model's saved pick: "planned" while the
     deadline is ahead (the pick may still change), "locked" after it. A locked or scored
-    start entry is returned as it is. None when there's no pick yet."""
+    start entry is returned as it is, and one planned before the deadline is locked as it was
+    planned. None when there's no pick yet.
+
+    build: turns the saved pick into the pick to start from (the squad chosen for several
+    gameweeks); only used while the deadline is ahead."""
     existing = load_entry(live_dir, season, start_gameweek)
     if existing is not None and existing.get("status") != PLANNED:
         return existing
+    if existing is not None and deadline_passed(existing, now):
+        locked = lock_entry(existing, now)
+        save_entry(live_dir, locked, now=now)
+        return locked
     pick = read_pick(live_dir, season, start_gameweek)
     if pick is None or not pick.get("players"):
         return existing
+    if build is not None and not deadline_passed(pick, now):
+        pick = build(pick)
     entry = start_entry_from_pick(pick, now=now, web_names=web_names, rules=rules, start_gameweek=start_gameweek)
     entry["season"] = season
     save_entry(live_dir, entry, now=now)

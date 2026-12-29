@@ -25,6 +25,7 @@ import { DreamTeam } from '../components/gameweek/DreamTeam';
 import { ManagerCard, ModelSquadCard } from '../components/gameweek/SquadScores';
 import { usePageMeta } from '../hooks/usePageMeta';
 import { matchPath } from '../utils/clubColors';
+import { cn } from '../utils/cn';
 
 /** A gameweek being played refreshes its live points this often. */
 const LIVE_REFRESH_MS = 60_000;
@@ -96,6 +97,27 @@ function Upcoming({ page }: { page: GameweekResponse }) {
   );
 }
 
+/** The model's squad, the ML manager and the low-owned players who scored, side by side. */
+function Squads({ page }: { page: GameweekResponse }) {
+  const live = page.state === 'live';
+  const cards = [page.model_squad, page.ml_manager, page.differentials].filter(Boolean).length;
+  return (
+    <div className={cn('grid grid-cols-1 items-start gap-4', cards === 3 ? 'lg:grid-cols-3' : cards === 2 && 'lg:grid-cols-2')}>
+      {page.model_squad && <ModelSquadCard squad={page.model_squad} />}
+      {page.ml_manager && <ManagerCard manager={page.ml_manager} />}
+      {page.differentials && (
+        <PlayersCard
+          title="Differentials that delivered"
+          subtitle={`6+ points${live ? ' so far' : ''}, owned by under 10% of managers.`}
+          players={page.differentials}
+          empty={live ? 'None yet. They appear as the matches are played.' : 'None this week.'}
+          detail={(p) => `${(p.ownership ?? 0) < 0.1 ? '<0.1' : p.ownership?.toFixed(1)}% owned`}
+        />
+      )}
+    </div>
+  );
+}
+
 function Live({ page }: { page: GameweekResponse }) {
   return (
     <div className="space-y-4">
@@ -113,10 +135,7 @@ function Live({ page }: { page: GameweekResponse }) {
         <Fixtures fixtures={page.fixtures} title="Matches" subtitle="Live scores and results." />
       </div>
       <BonusTables tables={page.bonus} />
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        {page.model_squad && <ModelSquadCard squad={page.model_squad} />}
-        {page.ml_manager && <ManagerCard manager={page.ml_manager} />}
-      </div>
+      <Squads page={page} />
     </div>
   );
 }
@@ -148,10 +167,7 @@ function Recap({ page }: { page: GameweekResponse }) {
         />
         {page.dream_team ? <DreamTeam team={page.dream_team} /> : <Card><EmptyState title="No Dream Team yet" description="It appears once the gameweek's points are loaded." /></Card>}
       </div>
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        {page.model_squad && <ModelSquadCard squad={page.model_squad} />}
-        {page.ml_manager && <ManagerCard manager={page.ml_manager} />}
-      </div>
+      <Squads page={page} />
       {positions.length > 0 && (
         <section aria-labelledby="gw-hauls">
           <SectionHeading title="Biggest hauls by position" id="gw-hauls" />
@@ -204,7 +220,7 @@ export function GameweekPage() {
   const go = (target: number | undefined) => target && navigate(`/gameweek/${target}`);
 
   return (
-    <Container className="max-w-5xl">
+    <Container>
       <PageHeader
         eyebrow={data?.season ?? 'This season'}
         title={gw ? `Gameweek ${gw}` : 'Gameweek'}

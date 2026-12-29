@@ -18,4 +18,5 @@ export { Tabs, TabPanel, type TabItem } from './Tabs';
 export { StatCard, Countdown } from './Stats';
 export { DataTable, type Column, type SortState, type SortDirection } from './DataTable';
 export { Pitch, PitchRow, PitchPlayer, type PitchOpponent } from './Pitch';
+export { PitchBackdrop } from './PitchBackdrop';
 export { FixtureRow, type FixtureStatus } from './FixtureRow';

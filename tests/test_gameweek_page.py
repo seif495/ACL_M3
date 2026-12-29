@@ -72,6 +72,34 @@ def test_model_calls_split_backed_and_missed():
     assert calls["missed"][0]["gap"] == 11.0 and calls["worst"][0]["name"] == "P2"
 
 
+def test_differentials_are_low_owned_and_scored_well():
+    actual = {1: {"points": 12, "minutes": 90}, 2: {"points": 9, "minutes": 90}, 3: {"points": 9, "minutes": 60},
+              4: {"points": 5, "minutes": 90}, 5: {"points": 8, "minutes": 90}, 6: {"points": None}}
+    owned = {1: 45.0, 2: 4.0, 3: 1.5, 4: 0.5, 6: 0.1}                # 5's ownership is unknown: left out
+    rows = gp.differentials(actual, owned, {}, None)
+    assert [(r["element"], r["points"], r["ownership"]) for r in rows] == [(3, 9, 1.5), (2, 9, 4.0)]
+
+
+def test_ownership_from_the_snapshot_else_the_season_counts(tmp_path, monkeypatch):
+    monkeypatch.setenv("LIVE_DATA_DIR", str(tmp_path))
+    ss.clear_cache()
+    # Three managers of 15 players each; GW2 is a double for player 1, GW3 only partly in the file
+    counts = {1: [3, 2] + [1] * 40, 2: [3, 1] + [1] * 41}
+    rows = [{"element": i + 1, "GW": gw, "selected": n} for gw, c in counts.items() for i, n in enumerate(c)]
+    rows += [{"element": 1, "GW": 2, "selected": 3}, {"element": 1, "GW": 3, "selected": 3}]
+    pd.DataFrame(rows).to_csv(tmp_path / "FPL_2026_2027.csv", index=False)
+    assert gp.ownership_at_deadline(1, SEASON)[2] == pytest.approx(66.7)
+    assert gp.ownership_at_deadline(2, SEASON)[1] == 100.0
+    assert gp.ownership_at_deadline(3, SEASON) == {1: 100.0}
+    assert gp.ownership_at_deadline(4, SEASON) == {}
+    folder = tmp_path / "element_snapshots" / SEASON
+    folder.mkdir(parents=True)
+    pd.DataFrame([{"element": 1, "captured_at": t, "selected_by_percent": v}
+                  for t, v in [("2026-09-02T10:00", 8.0), ("2026-09-01T10:00", 7.0)]]).to_csv(folder / "gw03.csv", index=False)
+    ss.clear_cache()
+    assert gp.ownership_at_deadline(3, SEASON) == {1: 8.0}
+
+
 # ------------------------------------------------------------------ payloads
 
 class FakeConn:
@@ -227,13 +255,23 @@ def test_ml_manager_is_the_gameweeks_own_entry(live_dir, monkeypatch):
         if gameweek != 8:
             raise fm.NoEntryError(f"no team for GW{gameweek}")
         result = {"points": 31, "gross": 31, "hit_cost": 0, "chip": None, "captain": "Saka", "total": 99,
-                  "live": {"fetched_at": "2026-10-24T17:59:00+00:00"}, "players": []}
-        return {"current": {"gameweek": 8, "status": "locked", "transfers": [], "result": result}, "history": []}
+                  "live": {"fetched_at": "2026-10-24T17:59:00+00:00"},
+                  "players": [{"element": 1, "name": "Bukayo Saka", "points": 9, "multiplier": 2, "counted": True},
+                              {"element": 2, "name": "Declan Rice", "points": 2, "multiplier": 1, "counted": True},
+                              {"element": 3, "name": "Ben White", "counted": False, "bench_order": 2},
+                              {"element": 4, "name": "David Raya", "counted": False, "bench_order": 1}]}
+        squad = [{"element": 1, "name": "Bukayo Saka", "team": "Arsenal", "photo": "saka.png"}]
+        return {"current": {"gameweek": 8, "status": "locked", "transfers": [], "squad": squad, "result": result},
+                "history": []}
 
     monkeypatch.setattr(fm, "get_manager_view", view)
     page = gp.build_gameweek(8, FakeConn(fixture_rows(8, "scheduled")), None, lambda gw: feed(), now=NOW)
     assert asked == [8]
     assert (page["ml_manager"]["status"], page["ml_manager"]["points"], page["ml_manager"]["total"]) == ("locked", 31, 99)
+    # Club and photo come from the entry's squad; a player missing from it just has none
+    assert [(p["name"], p["team"], p["photo"]) for p in page["ml_manager"]["players"]] == [
+        ("Bukayo Saka", "Arsenal", "saka.png"), ("Declan Rice", None, None)]
+    assert [p["name"] for p in page["ml_manager"]["bench"]] == ["David Raya", "Ben White"]    # bench order
 
     meta = json.loads((live_dir / "meta.json").read_text(encoding="utf-8"))
     meta["events"][0]["id"] = 7                      # a past gameweek before the manager started

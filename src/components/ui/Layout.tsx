@@ -1,5 +1,6 @@
 import type { HTMLAttributes, ReactNode } from 'react';
 import { cn } from '../../utils/cn';
+import { PitchBackdrop } from './PitchBackdrop';
 
 /** Centred page-width container with responsive gutters. */
 export function Container({ className, ...rest }: HTMLAttributes<HTMLDivElement>) {
@@ -70,7 +71,7 @@ export function PageHeader({ eyebrow, title, description, actions, className }: 
       {/*
         Full-width banner behind the title, Pitch Me's own: a little purple at the left, then
         mostly royal blue into cyan (mixed over the brand purple so white text keeps 4.5:1 across
-        it, phones included), faint pitch markings on the right, the mint-to-cyan line below.
+        it, phones included), a faint whole pitch across it, the mint-to-cyan line below.
         It reaches the window edges from inside the page container; .pm-root clips the overhang.
       */}
       <div
@@ -81,22 +82,7 @@ export function PageHeader({ eyebrow, title, description, actions, className }: 
             'linear-gradient(100deg, transparent 0%, rgb(var(--glow-blue) / 0.75) 30%, rgb(var(--glow-blue) / 0.6) 62%, rgb(var(--accent-2) / 0.45) 100%)',
         }}
       >
-        <svg
-          className="absolute -right-10 top-1/2 h-[150%] -translate-y-1/2 opacity-[0.12] sm:right-[8%]"
-          viewBox="0 0 160 100"
-          fill="none"
-          stroke="white"
-          strokeWidth="0.7"
-          preserveAspectRatio="xMidYMid meet"
-        >
-          <rect x="2" y="2" width="156" height="96" rx="1" />
-          <line x1="80" y1="2" x2="80" y2="98" />
-          <circle cx="80" cy="50" r="13" />
-          <rect x="2" y="26" width="22" height="48" />
-          <rect x="136" y="26" width="22" height="48" />
-          <path d="M24 42 a10 10 0 0 1 0 16" />
-          <path d="M136 42 a10 10 0 0 0 0 16" />
-        </svg>
+        <PitchBackdrop lying className="text-white/20" />
         <div className="absolute inset-x-0 bottom-0 h-[3px]" style={{ backgroundImage: 'var(--grad-accent)' }} />
       </div>
       <div className="animate-rise flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">

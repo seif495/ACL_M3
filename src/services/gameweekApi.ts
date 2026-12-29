@@ -20,6 +20,8 @@ export interface GameweekPlayer {
   predicted?: number;
   actual?: number;
   gap?: number;
+  /** % of managers who owned him at the deadline. */
+  ownership?: number;
 }
 
 export interface GameweekFixture {
@@ -90,7 +92,10 @@ export interface GameweekManager {
   league: { name?: string | null; rank: number | null; size: number | null; percentile: number | null } | null;
   transfers: Array<{ out: string | null; in: string | null }>;
   transfer_count?: number | null;
+  /** The team that counts, goalkeeper to forwards. */
   players: GameweekSquadPlayer[];
+  bench?: GameweekSquadPlayer[];
+  bench_points?: number | null;
 }
 
 export interface GameweekCalls {
@@ -110,6 +115,8 @@ export interface GameweekResponse {
   live: { fetched_at: string } | null;
   fixtures: GameweekFixture[];
   top_scorers: GameweekPlayer[];
+  /** Best scores among players under 10% of managers owned. */
+  differentials?: GameweekPlayer[];
   bonus: GameweekBonusTable[];
   hauls: Partial<Record<PositionCode, GameweekPlayer[]>>;
   dream_team: TeamOfWeekResponse | null;

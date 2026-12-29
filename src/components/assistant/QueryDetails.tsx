@@ -176,7 +176,7 @@ export function QueryDetails({ info, onClose, id, className }: QueryDetailsProps
       ) : (
         <>
           <Tabs items={TABS} value={tab} onChange={setTab} label="Query details" idPrefix={ID_PREFIX} className="px-2" />
-          <div className="min-h-0 flex-1 overflow-y-auto p-4">
+          <div className="relative min-h-0 flex-1 overflow-y-auto p-4">
             {tab === 'query' && (
               <TabPanel idPrefix={ID_PREFIX} value="query">
                 <QueryTab info={info} />

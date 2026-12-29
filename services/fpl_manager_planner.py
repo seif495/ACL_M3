@@ -32,12 +32,14 @@ How it decides
   * Chips, one per gameweek and only this gameweek's: the same MILP is solved without a chip and
     with each available one, and chip_decision (below) compares them.
   * Captain and vice: team_optimizer.pick_captains on the chosen XI, with each player's chance of
-    playing (the projections' `availability` for this gameweek, else 1). Bench: the substitute
-    goalkeeper first, then outfield players by projected points (team_optimizer.order_bench).
+    playing (the projections' `availability` for this gameweek, else 1). With `home_forwards` (the
+    ML manager) a forward at home counts a little more for the armband, and only there
+    (team_optimizer.forward_home_bonus). Bench: the substitute goalkeeper first,
+    then outfield players by projected points (team_optimizer.order_bench).
 
 Prices and the bank are integers in tenths (1000 = 100.0m).
 """
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
@@ -111,6 +113,7 @@ class PoolPlayer:
     fixtures: int = 1                 # this gameweek's fixtures (2 in a double, 0 in a blank)
     opponents: Tuple[str, ...] = ()   # this gameweek's opponents
     status: str = "a"
+    home_share: float = 0.0           # share of this gameweek's fixtures at home (0 when unknown)
 
     @property
     def horizon_points(self) -> float:
@@ -250,6 +253,7 @@ def build_pool(current: Dict[str, Any], projections: pd.DataFrame, gws: Sequence
             fixtures=fixtures,
             opponents=tuple(o.strip() for o in opponents.split(" & ") if o.strip() and fixtures),
             status=_text(get("status"), "a").strip().lower(),
+            home_share=_number(get("home_fixtures"), 0.0) / fixtures if fixtures else 0.0,
         )
 
     squad = {int(p["element"]): p for p in current.get("squad") or []}
@@ -672,6 +676,19 @@ def _candidate(p: PoolPlayer) -> opt.Candidate:
                          cost=p.now_cost, p_play=p.p_play, opponents=p.opponents)
 
 
+def _armband(starters: Sequence[opt.Candidate], by_id: Dict[str, PoolPlayer], home_forwards: bool
+             ) -> Tuple[opt.Candidate, Optional[opt.Candidate]]:
+    """(captain, vice) of the XI, each with his own projected points: opt.pick_captains, valuing a
+    forward at home by opt.forward_home_bonus more when `home_forwards`."""
+    if not home_forwards:
+        return opt.pick_captains(starters)
+    valued = [replace(c, points=c.points + opt.forward_home_bonus(c.position, c.points, by_id[c.id].home_share))
+              for c in starters]
+    captain, vice = opt.pick_captains(valued)
+    raw = {c.id: c for c in starters}
+    return raw[captain.id], raw[vice.id] if vice is not None else None
+
+
 def _pair_transfers(pool: Sequence[PoolPlayer], sold: List[int], bought: List[int]) -> List[Tuple[int, int]]:
     """(out, in) pairs within each position: the weakest sale with the strongest buy, and so on."""
     pairs = []
@@ -714,6 +731,8 @@ def _reason(pool: Sequence[PoolPlayer], gws: Sequence[int], sol: Solution, pairs
     cap = f"Captain {by_id[captain.id].web_name} ({captain.points:.1f})"
     if vice is not None:
         cap += f", vice {by_id[vice.id].web_name}"
+        if vice.points > captain.points and captain.p_play >= vice.p_play and by_id[captain.id].home_share > 0:
+            cap += " (forwards at home tend to beat their prediction)"
     parts.append(cap)
     return ". ".join(parts)
 
@@ -731,18 +750,20 @@ def plan(current: Dict[str, Any], projections: pd.DataFrame, rules: Optional[Dic
          chips_available: Any = (), horizon: int = DEFAULT_HORIZON, *, season: Optional[str] = None,
          deadline: Optional[str] = None, now: Optional[datetime] = None, model: Optional[str] = None,
          time_limit: float = SOLVE_TIME_LIMIT, max_hits: Optional[int] = None,
-         free_build: bool = False) -> Dict[str, Any]:
+         free_build: bool = False, home_forwards: bool = False) -> Dict[str, Any]:
     """The planned gwNN.json entry (status "planned") for `gameweek`.
 
     current      {"squad": [{element, name, web_name, position, team, purchase_price,
                  selling_price, now_cost}] (15), "bank": tenths, "free_transfers": 1..5}
     projections  projections.csv: element, name, web_name, position, team, now_cost, gameweek,
-                 fixtures, opponents, predicted_points (and availability, status)
+                 fixtures, opponents, predicted_points (and availability, status, home_fixtures)
     rules        {budget, team_limit, max_free_transfers, hit_cost, squad_size} (DEFAULT_RULES fill gaps)
     chips_available  the chips usable this gameweek with their window's last gameweek (chip_windows)
     horizon      gameweeks planned over, this one included (fewer when the projections stop)
     max_hits     transfers beyond the free ones allowed per gameweek (0: free transfers only; the
                  My team page lets a visitor choose; the ML manager keeps MAX_HITS_PER_GW)
+    home_forwards  choose the armband with team_optimizer.forward_home_bonus (the ML manager);
+                 transfers, line-up, chips and every projected number ignore it
 
     The entry also carries, per horizon gameweek, the plan's projected points, transfers, hits and
     free transfers, though only this gameweek's moves count, and `optimal`: False when a solve (with
@@ -765,7 +786,7 @@ def plan(current: Dict[str, Any], projections: pd.DataFrame, rules: Optional[Dic
         sol = options[chip] if chip else base
     optimal = base.optimal and all(o.optimal for o in options.values())
     return _entry(pool, gws, sol, chip, chip_why, rules, bank, free_transfers, optimal, season=season,
-                  gameweek=gameweek, deadline=deadline, now=now, model=model)
+                  gameweek=gameweek, deadline=deadline, now=now, model=model, home_forwards=home_forwards)
 
 
 def _setup(current: Dict[str, Any], projections: pd.DataFrame, rules: Optional[Dict[str, Any]], gameweek: int,
@@ -871,12 +892,13 @@ def plan_with(current: Dict[str, Any], projections: pd.DataFrame, rules: Optiona
 
 def _entry(pool: Sequence[PoolPlayer], gws: Sequence[int], sol: Solution, chip: Optional[str], chip_why: str,
            rules: Dict[str, int], bank: int, free_transfers: int, optimal: bool, *, season: Optional[str],
-           gameweek: int, deadline: Optional[str], now: Optional[datetime], model: Optional[str]) -> Dict[str, Any]:
+           gameweek: int, deadline: Optional[str], now: Optional[datetime], model: Optional[str],
+           home_forwards: bool = False) -> Dict[str, Any]:
     """The gwNN.json entry for one solve's plan (its first gameweek)."""
     starters = opt.order_starters(_candidate(pool[i]) for i in sol.starters[0])
     bench = opt.order_bench(_candidate(pool[i]) for i in sol.squads[0] if i not in set(sol.starters[0]))
-    captain, vice = opt.pick_captains(starters)
     by_id = {str(pool[i].element): pool[i] for i in sol.squads[0]}
+    captain, vice = _armband(starters, by_id, home_forwards)
     entries = [_player_entry(by_id[c.id], "starter", None, c.id == captain.id,
                              vice is not None and c.id == vice.id) for c in starters]
     entries += [_player_entry(by_id[c.id], "bench", k, False, False) for k, c in enumerate(bench, start=1)]
@@ -937,7 +959,7 @@ def start_squad(pick: Dict[str, Any], projections: pd.DataFrame, rules: Optional
               "selling_price": int(round(float(p["cost"]) * 10))} for p in pick["players"]]
     bank = r["budget"] - sum(p["now_cost"] for p in squad)
     entry = plan({"squad": squad, "bank": bank, "free_transfers": 1}, projections, r, gameweek, (), horizon,
-                 time_limit=time_limit, free_build=True)
+                 time_limit=time_limit, free_build=True, home_forwards=True)
     known = {int(p["element"]): p for p in pick["players"]}
     clubs = {p.get("team"): p for p in pick["players"]}      # a club's players share its fixtures
     players = []

@@ -218,6 +218,14 @@ class TestBestXI(unittest.TestCase):
         self.assertEqual([c.id for c in a.starters], [c.id for c in b.starters])
         self.assertEqual(a.captain.id, b.captain.id)
 
+    def test_forward_home_bonus(self):
+        full = opt.FORWARD_HOME_BONUS
+        self.assertAlmostEqual(opt.forward_home_bonus("FWD", 6.0, 1.0), full)
+        self.assertAlmostEqual(opt.forward_home_bonus("FWD", 6.0, 0.5), full / 2)     # one of two at home
+        self.assertAlmostEqual(opt.forward_home_bonus("FWD", 1.5, 1.0), full / 2)     # fades out for fringe forwards
+        for position, points, home in (("FWD", 6.0, 0.0), ("FWD", 0.0, 1.0), ("MID", 6.0, 1.0), ("DEF", 6.0, 1.0)):
+            self.assertEqual(opt.forward_home_bonus(position, points, home), 0.0)
+
     def test_infeasible(self):
         with self.assertRaises(opt.InfeasibleError):
             opt.best_xi([Candidate("G", "GK", "A", 1)])

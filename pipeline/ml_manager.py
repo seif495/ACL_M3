@@ -30,6 +30,7 @@ import logging
 import os
 import time
 from datetime import datetime, timezone
+from functools import partial
 from typing import Any, Dict, List, Optional
 
 import pandas as pd
@@ -209,7 +210,8 @@ def _plan_next(live_dir: str, season: str, rules: fm.Rules, meta: Dict[str, Any]
     projections = pd.read_csv(path)
 
     if planner is None:
-        from services.fpl_manager_planner import plan as planner
+        from services.fpl_manager_planner import plan
+        planner = partial(plan, home_forwards=True)     # the armband only (team_optimizer.forward_home_bonus)
     state = fm.replay(entries, rules, season=season)
     current = fm.squad_at_prices(state, prices, rules)
     chips = fm.chip_deadlines(rules, state["chips_used"], gw)

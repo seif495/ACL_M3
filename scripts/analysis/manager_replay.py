@@ -509,8 +509,8 @@ def start_entry(predictions: pd.DataFrame, season: str, gameweek: int, deadline:
                 rules: fm.Rules, projections: Optional[pd.DataFrame] = None) -> Dict[str, Any]:
     """The first entry: the predicted Team of the Week at `gameweek` (as the ML manager's start),
     or with `projections` the squad planner.start_squad builds from it for the whole horizon."""
-    # the ML manager's first squad: no one-week position correction (season_service.POSITION_FACTORS)
-    selection, details = ss.predicted_selection(predictions.to_dict("records"), position_correction=False)
+    # the ML manager's first squad: no one-week bonus for forwards at home (season_service.predicted_pool)
+    selection, details = ss.predicted_selection(predictions.to_dict("records"), home_correction=False)
     pick = mr.build_picks(selection, details, season, gameweek, deadline, {}, archived_at=deadline,
                           model="replay")
     if projections is not None:
@@ -574,7 +574,7 @@ def play_season(data: Dict[str, Any], variant: str, start_gw: int = 1, rules: fm
                             gw, chips)
                     kwargs = dict(horizon=spec.get("horizon", HORIZON), season=season, deadline=deadline, now=now,
                                   time_limit=time_limit)
-                    entry = (planner.plan(*args, **kwargs) if decide is None
+                    entry = (planner.plan(*args, home_forwards=True, **kwargs) if decide is None
                              else decide(*args, state=state, actual=actual.get(gw, {}), **kwargs))
                     entry["season"] = season
                     problems = fm.validate_entry(state, entry, rules, prices[gw])

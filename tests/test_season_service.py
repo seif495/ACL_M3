@@ -381,53 +381,52 @@ class TestQueryLayer(LiveDirTestCase):
         others = [c for c in selection.starters + selection.bench if c.id != "Doubtful Star"]
         self.assertTrue(all(c.p_play == 1.0 for c in others))       # NaN chance in the CSV: no flag
 
+    HOME, AWAY = [{"team": "Fulham", "home": True}], [{"team": "Fulham", "home": False}]
+
     def _two_stars(self):
-        """Two attackers: the one in the position POSITION_FACTORS favours ("Up") predicted a little below
-        the other ("Down"), so only the correction puts him ahead."""
+        """A midfielder predicted 0.2 more than a forward, so only the bonus for playing at home
+        (team_optimizer.forward_home_bonus) puts the forward ahead."""
         self._write_predictions()
         rows = pd.read_csv(os.path.join(self.tmp.name, "next_gw_predictions.csv")).to_dict("records")
         rows = [r for r in rows if r["name"] != "Doubtful Star"]
-        f = ss.POSITION_FACTORS
-        up, down = ("FWD", "MID") if f["FWD"] > f["MID"] else ("MID", "FWD")
-        up_raw = 10.0
-        down_raw = round(up_raw * f[up] / f[down] - 0.05, 2)         # above up_raw, below it once corrected
-        rows.append({**rows[0], "name": "Down Star", "position": down, "team": "Spurs", "predicted_points": down_raw,
+        rows.append({**rows[0], "name": "Mid Star", "position": "MID", "team": "Spurs", "predicted_points": 10.2,
                      "value": 45, "element": 900})
-        rows.append({**rows[0], "name": "Up Star", "position": up, "team": "Wolves", "predicted_points": up_raw,
+        rows.append({**rows[0], "name": "Forward Star", "position": "FWD", "team": "Wolves", "predicted_points": 10.0,
                      "value": 45, "element": 901})
-        return rows, up, down, up_raw, down_raw
+        return rows
 
-    def test_position_correction_decides_the_one_week_squad_but_not_what_is_shown(self):
-        rows, up, down, up_raw, down_raw = self._two_stars()
-        self.assertGreater(down_raw, up_raw)
-        self.assertGreater(up_raw * ss.POSITION_FACTORS[up], down_raw * ss.POSITION_FACTORS[down])
-        selection, details = ss.predicted_selection(rows)
-        self.assertEqual(selection.captain.id, "Up Star")
+    def test_a_forward_at_home_gets_a_bonus_in_the_one_week_squad_that_is_not_shown(self):
+        rows = self._two_stars()
+        selection, details = ss.predicted_selection(rows, {"Wolves": self.HOME, "Spurs": self.HOME})
+        self.assertEqual(selection.captain.id, "Forward Star")
         by_id = {c.id: c for c in selection.starters}
-        self.assertAlmostEqual(by_id["Up Star"].points, up_raw * ss.POSITION_FACTORS[up])
-        self.assertEqual(details["Up Star"]["predicted_points"], up_raw)
+        self.assertAlmostEqual(by_id["Forward Star"].points, 10.0 + ss.opt.FORWARD_HOME_BONUS)
+        self.assertEqual(by_id["Mid Star"].points, 10.2)                      # forwards only
         res = ss.build_team_of_the_week(selection, details, "predicted", 4, 100.0)
         shown = {p["name"]: p["points"] for p in res["starters"]}
-        self.assertEqual((shown["Up Star"], shown["Down Star"]), (up_raw, down_raw))   # raw predictions on the page
-        self.assertAlmostEqual(res["total_points"], round(sum(shown.values()) + up_raw, 2))
+        self.assertEqual((shown["Forward Star"], shown["Mid Star"]), (10.0, 10.2))     # raw predictions on the page
+        self.assertAlmostEqual(res["total_points"], round(sum(shown.values()) + 10.0, 2))
 
-    def test_position_correction_can_be_turned_off(self):
-        rows, *_ = self._two_stars()
-        selection, details = ss.predicted_selection(rows, position_correction=False)
-        self.assertEqual(selection.captain.id, "Down Star")
-        self.assertTrue(all(c.points == details[c.id]["predicted_points"] for c in selection.starters))
+    def test_no_bonus_away_or_when_turned_off(self):
+        rows = self._two_stars()
+        for opponents, kwargs in (({"Wolves": self.AWAY, "Spurs": self.HOME}, {}),
+                                  ({"Wolves": self.HOME, "Spurs": self.HOME}, {"home_correction": False})):
+            selection, details = ss.predicted_selection(rows, opponents, **kwargs)
+            self.assertEqual(selection.captain.id, "Mid Star")
+            star = next(c for c in selection.starters if c.id == "Forward Star")
+            self.assertEqual(star.points, details["Forward Star"]["predicted_points"])
 
     def test_the_ml_manager_replay_starts_without_the_correction(self):
         from unittest import mock
         from scripts.analysis import manager_replay as rp
-        rows = pd.DataFrame(self._two_stars()[0])
+        rows = pd.DataFrame(self._two_stars())
         with mock.patch.object(ss, "predicted_selection", wraps=ss.predicted_selection) as spy:
             try:
                 rp.start_entry(rows, "2026-27", 4, "2026-08-22T10:00:00Z", rp.fm.DEFAULT_RULES)
             except Exception:  # noqa: BLE001 - only the call's arguments matter here
                 pass
         self.assertTrue(spy.called)
-        self.assertIs(spy.call_args.kwargs.get("position_correction"), False)
+        self.assertIs(spy.call_args.kwargs.get("home_correction"), False)
 
     def test_chance_of_playing(self):
         for status, chance, expected in [("a", None, 1.0), (None, float("nan"), 1.0), ("d", 75, 0.75),

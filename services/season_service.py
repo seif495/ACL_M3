@@ -36,20 +36,12 @@ STATUS_ORDER = {"i": 0, "s": 1, "d": 2, "u": 3, "n": 4}
 UNAVAILABLE = {"i", "s", "u", "n"}      # excluded from the predicted team of the week
 FORM_LENGTH = 5
 BUDGET = opt.DEFAULT_BUDGET              # tenths
-# The one-week squad (predicted Team of the Week, the model's saved weekly pick, the builder) values each
-# candidate at his prediction times his position's factor: what predictions of 3+ points actually returned
-# by position, relative to the overall level (a uniform scale can't change a one-week squad). Refit
-# 2026-11-30 on the seasons with defensive-contribution points only: the replays' out-of-sample predictions
-# for 2025-26 and 2026-27 GW1-11 (3,756 player-gameweeks; the 2026-27 model trained on every season up to
-# 2025-26, as production). Both seasons agree that defenders score more than predicted (1.13 / 1.07) and
-# forwards less (0.95 / 0.94), the opposite of the pre-2025 seasons the first fit (GK 0.97, DEF 0.97,
-# MID 1.01, FWD 1.05) leaned on. Fitted on one season and tested on the other, one-week squads gained
-# +1.29 a gameweek on 2025-26 (the old factors +0.03) and +1.82 on 2026-27's 11 gameweeks (the old ones
-# +2.00: too few weeks to separate them). Refit as 2026-27 goes on. The ML manager must not use it: in
-# its multi-week planner a position correction was reliably worse (-429 to -687 over 16 replay paths), so
-# its planner reads projections.csv untouched and the replay's first squad passes position_correction=False.
-# Shown points stay the raw predictions; the factors only decide the squad and the armband.
-POSITION_FACTORS = {"GK": 0.98, "DEF": 1.10, "MID": 0.97, "FWD": 0.95}
+# The predicted Team of the Week, the saved weekly pick and the builder value each candidate at his
+# prediction plus team_optimizer.forward_home_bonus (up to 0.38 points for a forward at home). Shown points
+# stay the raw predictions; the bonus only decides the squad and the armband. It replaced a factor per
+# position (GK 0.98, DEF 1.10, MID 0.97, FWD 0.95, fitted on 2025-26 and 2026-27) on 2026-12-29: over
+# 168 one-week squads in 2022-23..2026-27 the bonus alone scored 1.4 more a gameweek than the factors
+# [+0.3, +2.6], though 1.0 less in 2025-26, and on top of the factors it gained only 0.4 [-0.6, +1.3].
 
 PhotoFn = Callable[[str, Optional[str], Optional[int]], Optional[str]]
 
@@ -425,11 +417,11 @@ def predicted_candidates(rows: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]
 def predicted_selection(rows: Iterable[Dict[str, Any]],
                         opponents: Optional[Dict[str, List[Dict[str, Any]]]] = None,
                         codes: Optional[Dict[int, int]] = None,
-                        position_correction: bool = True) -> Tuple[opt.Selection, Dict[str, Dict[str, Any]]]:
+                        home_correction: bool = True) -> Tuple[opt.Selection, Dict[str, Dict[str, Any]]]:
     """The predicted team of the week from prediction rows: (selection, details by name).
     Shared with pipeline.predict_next_gw, which saves it as the gameweek's pick, so the
     saved squad is the one the page showed. NotFoundError when no squad fits."""
-    pool, details = predicted_pool(rows, opponents, codes, position_correction)
+    pool, details = predicted_pool(rows, opponents, codes, home_correction)
     try:
         return opt.best_squad(pool, budget=BUDGET), details
     except opt.InfeasibleError as exc:
@@ -439,11 +431,12 @@ def predicted_selection(rows: Iterable[Dict[str, Any]],
 def predicted_pool(rows: Iterable[Dict[str, Any]],
                    opponents: Optional[Dict[str, List[Dict[str, Any]]]] = None,
                    codes: Optional[Dict[int, int]] = None,
-                   position_correction: bool = True) -> Tuple[List[opt.Candidate], Dict[str, Dict[str, Any]]]:
+                   home_correction: bool = True) -> Tuple[List[opt.Candidate], Dict[str, Dict[str, Any]]]:
     """The optimiser's candidates from prediction rows, with the per-player details
     (predicted_selection's input; services/team_builder solves it with its own constraints).
-    position_correction: each candidate's value is his prediction times POSITION_FACTORS (the
-    one-week squad); details keep the raw prediction, which is what pages and saved picks show."""
+    home_correction: each candidate's value is his prediction plus the bonus for a
+    forward at home (opt.forward_home_bonus); details keep the raw prediction, which is what
+    pages and saved picks show."""
     opponents, codes = opponents or {}, codes or {}
     pool, details = [], {}
     for r in predicted_candidates(rows):
@@ -454,9 +447,10 @@ def predicted_pool(rows: Iterable[Dict[str, Any]],
         team = str(r["team"])
         faces = opponents.get(team) if team in opponents else opponents_from_prediction(r)
         raw = float(r["predicted_points"])
-        factor = POSITION_FACTORS.get(position, 1.0) if position_correction else 1.0
+        home_share = sum(bool(o.get("home")) for o in faces) / len(faces) if faces else 0.0
+        bonus = opt.forward_home_bonus(position, raw, home_share) if home_correction else 0.0
         pool.append(opt.Candidate(id=name, position=position, team=team,
-                                  points=raw * factor, cost=value,
+                                  points=raw + bonus, cost=value,
                                   p_play=chance_of_playing(r.get("status"), r.get("chance_of_playing_next_round")),
                                   opponents=tuple(o["team"] for o in faces or [])))
         details[name] = {
@@ -475,7 +469,7 @@ def predicted_pool(rows: Iterable[Dict[str, Any]],
 
 def shown_points(c: opt.Candidate, details: Dict[str, Dict[str, Any]]) -> float:
     """The points a page shows for a candidate: his raw prediction when the pool kept one (the
-    optimiser's value can include POSITION_FACTORS), else the candidate's own (Dream Team)."""
+    optimiser's value can include the home bonus), else the candidate's own (Dream Team)."""
     raw = (details.get(c.id) or {}).get("predicted_points")
     return float(raw) if raw is not None else float(c.points)
 

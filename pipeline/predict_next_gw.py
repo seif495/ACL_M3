@@ -109,6 +109,9 @@ PROJECTION_COLUMNS = [
     # FPL's chance of playing that gameweek (horizon_availability with chance_of_playing: the planner's
     # chance for the armband; predicted_points carry availability_factor's multiplier) and FPL's status
     "availability", "status",
+    # How many of the gameweek's fixtures are at home (the ML manager's armband,
+    # team_optimizer.forward_home_bonus)
+    "home_fixtures",
 ]
 
 PredictFn = Callable[[pd.DataFrame], np.ndarray]
@@ -664,6 +667,7 @@ def projection_frame(players: pd.DataFrame, gameweek: int, fixtures_by_team: Dic
             "position": p.position, "team": p.team, "now_cost": int(p.now_cost), "gameweek": int(gameweek),
             "fixtures": len(entries), "opponents": describe_fixtures(entries)[0] if entries else NO_FIXTURE_OPPONENT,
             "predicted_points": round(float(pts), 2), "availability": float(chance), "status": p.status,
+            "home_fixtures": sum(bool(e["is_home"]) for e in entries),
         })
     return pd.DataFrame(rows, columns=PROJECTION_COLUMNS)
 

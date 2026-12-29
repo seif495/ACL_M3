@@ -87,9 +87,10 @@ def write_results(live, gws):
                   for gw in gws for k in range(1, 26)]).to_csv(live / "FPL_2026_2027.csv", index=False)
 
 
-def run(live, now):
-    return ml_manager.run(str(live), now=now, fpl_context=lambda client: (fm.DEFAULT_RULES, lambda gw: {}),
-                          league_rank=lambda *a, **k: dict(LEAGUE))
+def run(live, now, start_horizon=1, opponents=None):
+    """One pass of the cycle; it starts from the saved one-gameweek pick unless start_horizon says otherwise."""
+    return ml_manager.run(str(live), now=now, fpl_context=lambda client: (fm.DEFAULT_RULES, lambda gw: opponents or {}),
+                          league_rank=lambda *a, **k: dict(LEAGUE), start_horizon=start_horizon)
 
 
 def entry(live, gw):
@@ -224,3 +225,79 @@ def test_only_the_latest_finished_gameweek_is_ranked(live):
                    league_rank=league_rank)
     assert asked == {9: True, 10: False}
     assert entry(live, 9)["result"]["league"] is None and entry(live, 10)["result"]["league"]
+
+
+# ------------------------------------------------------------------ the first squad for several gameweeks
+
+def add_start_projections(live):
+    """GW9's rows: next week alone FWD 25 is the worst forward, over GW9-12 by far the best."""
+    rows = pd.read_csv(live / "projections.csv")
+    first = rows[rows["gameweek"] == 10].assign(gameweek=9)
+    first.loc[first["element"] == 25, "predicted_points"] = 1.0
+    pd.concat([first, rows]).to_csv(live / "projections.csv", index=False)
+
+
+def elements(e):
+    return {p["element"] for p in e["squad"]}
+
+
+def test_a_new_first_squad_is_chosen_for_the_coming_gameweeks_by_default(live):
+    add_start_projections(live)
+    write_meta(live, 9)
+    s = ml_manager.run(str(live), now=before(9), league_rank=lambda *a, **k: None,
+                       fpl_context=lambda client: (fm.DEFAULT_RULES, lambda gw: {team(25): [{"team": "LIV", "home": True}]}))
+    assert ml_manager.ML_MANAGER_START_HORIZON == 4
+    first = entry(live, 9)
+    assert s["start"] is True and first["status"] == fm.PLANNED
+    assert 25 in elements(first) and 25 not in set(STARTERS + BENCH)
+    assert (first["transfers"], first["chip"], first["hits"], first["free_transfers"]) == ([], None, 0, 0)
+    assert "best squad for GW9-12" in first["reason"]
+    assert fm.validate_entry(fm.new_state(SEASON, fm.DEFAULT_RULES, 9), first) == []
+    # The deadline passes: the team planned before it is locked, not the one-gameweek pick
+    write_meta(live, 10)
+    run(live, after(9), start_horizon=4)
+    locked = entry(live, 9)
+    assert locked == {**first, "status": fm.LOCKED}
+    assert entry(live, 10)["status"] == fm.PLANNED
+
+
+def test_the_saved_pick_starts_when_the_squad_cant_be_built(live):
+    write_meta(live, 9)                                   # projections.csv starts at GW10
+    s = run(live, before(9), start_horizon=4)
+    assert s["start"].startswith("failed: no squad for 4 gameweeks")      # pipeline.daily alerts on it
+    assert elements(entry(live, 9)) == set(STARTERS + BENCH)
+    assert "GW9 pick" in entry(live, 9)["reason"]
+
+
+def test_a_started_season_keeps_its_first_squad(live):
+    write_meta(live, 9)
+    run(live, before(9))
+    write_meta(live, 10)
+    run(live, after(9))
+    started = entry(live, 9)
+    add_start_projections(live)
+    s = run(live, after(9) + timedelta(hours=6), start_horizon=4)
+    assert s["start"] is True and entry(live, 9) == started
+
+
+def test_a_missed_start_uses_the_pick_saved_before_the_deadline(live):
+    """No run between the pick and the deadline: projections made later must not choose the squad."""
+    add_start_projections(live)
+    write_meta(live, 10)
+    run(live, after(9), start_horizon=4)
+    assert entry(live, 9)["status"] == fm.LOCKED and elements(entry(live, 9)) == set(STARTERS + BENCH)
+
+
+def test_a_new_players_unknown_fixtures_are_not_a_blank_gameweek(live):
+    from services.fpl_manager_planner import start_squad
+
+    add_start_projections(live)
+    pick = json.loads((live / "model_picks" / SEASON / "gw09.json").read_text(encoding="utf-8"))
+    projections = pd.read_csv(live / "projections.csv")
+    projections.loc[projections["element"] == 25, "team"] = "NEW"       # nobody from this club in the pick
+    built = start_squad(pick, projections, fm.DEFAULT_RULES.to_dict())
+    new = next(p for p in built["players"] if p["element"] == 25)
+    assert "fixtures" not in new and "opponents" not in new
+    first = fm.start_entry_from_pick(built, now=before(9))
+    result = fm.score_entry(first, {}, {"finished": False}, finished_fixtures=[])
+    assert next(p for p in result["players"] if p["element"] == 25)["played"] is None

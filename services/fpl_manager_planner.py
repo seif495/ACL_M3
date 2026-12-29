@@ -939,14 +939,17 @@ def start_squad(pick: Dict[str, Any], projections: pd.DataFrame, rules: Optional
     entry = plan({"squad": squad, "bank": bank, "free_transfers": 1}, projections, r, gameweek, (), horizon,
                  time_limit=time_limit, free_build=True)
     known = {int(p["element"]): p for p in pick["players"]}
+    clubs = {p.get("team"): p for p in pick["players"]}      # a club's players share its fixtures
     players = []
     for p in sorted(entry["squad"], key=lambda p: (p["role"] != "starter", p["bench_order"] or 0)):
-        old = known.get(int(p["element"]), {})
+        # no fixture ids or opponents for a club the pick had nobody from: unknown, not a blank
+        # gameweek ([]), which would count the player as done while his match is still to come
+        old = known.get(int(p["element"])) or clubs.get(p["team"]) or {}
         players.append({
             "element": int(p["element"]), "name": p["name"], "web_name": p.get("web_name"), "position": p["position"],
             "team": p["team"], "cost": p["now_cost"] / 10.0, "predicted_points": p["predicted_points"],
             "role": p["role"], "captain": bool(p["captain"]), "vice_captain": bool(p["vice_captain"]),
-            "fixtures": old.get("fixtures") or [], "opponents": old.get("opponents") or [],
+            **{key: old[key] for key in ("fixtures", "opponents") if old.get(key) is not None},
         })
     return {**pick, "players": players, "start": {"horizon": len(entry["horizon"]), "optimal": entry["optimal"],
                                                    "changed": len(entry["transfers"])}}

@@ -68,6 +68,12 @@ CURRENT_SEASON = SEASONS[-1]
 # managers who joined FPL in the same gameweek (FPL's "Gameweek 9" league).
 ML_MANAGER_SEASON = "2026-27"
 ML_MANAGER_START_GW = 9
+# A new first squad is chosen for this many gameweeks, not for its first one alone (1 = the model's
+# saved one-gameweek pick). Added 2026-12-29 for the next start: 2026-27's squad was already picked.
+# To start 2027-28, set the two values above to that season and 1. Before its GW1 deadline, compare
+# the replay's `hstart` (4 gameweeks) and `default` (one) again with 2026-27 complete: squads picked
+# later in a season gained from it, but the five GW1 starts tested disagreed.
+ML_MANAGER_START_HORIZON = 4
 
 # Stats columns for embeddings
 STAT_COLUMNS = [

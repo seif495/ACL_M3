@@ -122,6 +122,7 @@ import os
 import sys
 import time
 import warnings
+from dataclasses import replace
 
 import numpy as np
 import pandas as pd
@@ -153,6 +154,8 @@ def _team_optimizer():
 opt = _team_optimizer()
 
 SEASONS =["2020-21", "2021-22", "2022-23", "2023-24", "2024-25", "2025-26", "2026-27"]
+OLDER_SEASONS = ["2016-17", "2017-18", "2018-19", "2019-20"]    # only for variants with "older"
+OLDER_DIR = os.path.join("data", "older_seasons")               # scripts.data.fetch_older_seasons
 TEST_SEASONS = ["2023-24", "2024-25", "2025-26", "2026-27"]
 SEEDS = (0, 1, 2)
 NMAX = 3000
@@ -556,8 +559,55 @@ CURRENT_C = [f"{c}__c" for c in CURRENT]     # players keyed by FPL code
 CURRENT_D = [f"{c}__d" for c in CURRENT]     # ... and built from points without DC points
 CODE_COLS = CURRENT_C + CURRENT_D + ["total_points_d", "dc_pts", "dc_hat"]
 V4 = [f"{c}__v4" for c in pm.feature_columns("v4")]   # the production model's columns, built by pm
+# Training-seasons round (2026-12-31): v4's columns rebuilt from other histories
+V4_X = [f"{c}__x" for c in pm.feature_columns("v4")]   # ... with 2022-23's expected stats from GW16
+V4_O = [f"{c}__o" for c in pm.feature_columns("v4")]   # ... with 2016-17 .. 2019-20 before it
+HOME_MASKED = "was_home__h"                            # was_home, blank in the empty-stadium season
+EMPTY_STADIUMS = "2020-21"
 KEEP =["season", "GW", "name", "position", "team", "fixture", "kickoff_time", "total_points", "minutes", "xP",
         "clean_sheets", "xpts"]
+
+
+def with_missing_xg(history: pd.DataFrame, path: str) -> pd.DataFrame:
+    """The history with 2022-23's expected stats and starts from GW16 filled in (it has none)."""
+    xg = pd.read_csv(path)
+    cols = [c for c in xg.columns if c not in ("element", "fixture", "GW")]
+    out = history.copy()
+    here = out["season"] == "2022-23"
+    keys = pd.MultiIndex.from_arrays([out.loc[here, "element"].astype(int), out.loc[here, "fixture"].astype(int)])
+    values = xg.set_index(["element", "fixture"])[cols].reindex(keys)
+    for c in cols:
+        out.loc[here, c] = out.loc[here, c].astype(float).fillna(pd.Series(values[c].to_numpy(), index=out.index[here]))
+    return out
+
+
+def season_features(history: pd.DataFrame, extras, older_dir: str) -> tuple:
+    """(V4_X + V4_O by row_id, the older seasons' own rows) for the training-seasons variants."""
+    names = pm.feature_columns("v4")
+    filled = with_missing_xg(history, os.path.join(older_dir, "xg_2022_23.csv"))
+    x = pm.build_features(filled, extras=extras).set_index("row_id")[names]
+    older = pm._normalize(pd.read_csv(os.path.join(older_dir, "older.csv"), low_memory=False))
+    older["row_id"] = -1 - np.arange(len(older))
+    both = pd.concat([older, history], ignore_index=True)
+    both = both.sort_values(["kickoff_time", "fixture", "name"]).reset_index(drop=True)
+    codes = pd.concat([pd.read_csv(os.path.join(older_dir, "older_codes.csv")), extras.codes], ignore_index=True)
+    built = pm.build_features(both, extras=replace(extras, codes=codes)).set_index("row_id")
+    o = built[names]
+    cols = x.rename(columns=lambda c: f"{c}__x").join(o.rename(columns=lambda c: f"{c}__o"))
+    extra = built[built.index < 0]
+    rows = extra[["season", "GW", "name", "position", "team", "fixture", "kickoff_time", "total_points", "minutes"]]
+    return cols, rows.join(extra[names].rename(columns=lambda c: f"{c}__o"))
+
+
+def add_older_rows(feats: pd.DataFrame, older_rows: pd.DataFrame) -> pd.DataFrame:
+    """The older seasons' rows before the others'. Flags and counts they lack are False and -1, so
+    those columns keep their types (a missing value would turn a flag column into objects)."""
+    older_rows = older_rows.reset_index(drop=True)
+    lacking = [c for c in feats.columns if c not in older_rows.columns]
+    fill = {c: False if feats[c].dtype == bool else -1 for c in lacking
+            if feats[c].dtype == bool or pd.api.types.is_integer_dtype(feats[c])}
+    older_rows = older_rows.join(pd.DataFrame(fill, index=older_rows.index))
+    return pd.concat([older_rows, feats], ignore_index=True)
 
 
 def cmd_features(args) -> None:
@@ -584,6 +634,14 @@ def cmd_features(args) -> None:
     v4 = pm.build_features(history, extras=extras).set_index("row_id")[pm.feature_columns("v4")]
     feats = feats.join(v4.rename(columns=lambda c: f"{c}__v4"), on="row_id")
     print(f"v4 features in {time.time() - t0:.0f}s", flush=True)
+    older_rows = None
+    if os.path.exists(os.path.join(OLDER_DIR, "older.csv")):
+        cols, older_rows = season_features(history, extras, OLDER_DIR)
+        feats = feats.join(cols, on="row_id")
+        print(f"training-seasons features: {len(older_rows)} older rows in {time.time() - t0:.0f}s", flush=True)
+    else:
+        feats[V4_X + V4_O] = np.nan
+    feats[HOME_MASKED] = feats["was_home__v4"].where(feats["season"] != EMPTY_STADIUMS)
     # FPL's availability and set-piece orders before each deadline, by the season's element: the
     # same snapshots as v4's (vaastav's history, our own archive, the status file)
     snaps = extras.snapshots
@@ -608,7 +666,9 @@ def cmd_features(args) -> None:
         "corr": round(float(g["total_points"].corr(g["xpts"])), 3), "missing": round(float(g["xpts"].isna().mean()), 3)}))
     print(f"expected points per played match by season:\n{xp_check.to_string()}", flush=True)
     feats = feats[feats["total_points"].notna()]
-    feats = feats[list(dict.fromkeys(KEEP + CURRENT + EXTRA + SUBSETS + CODE_COLS + V4))].copy()
+    feats = feats[list(dict.fromkeys(KEEP + CURRENT + EXTRA + SUBSETS + CODE_COLS + V4 + V4_X + V4_O + [HOME_MASKED]))].copy()
+    if older_rows is not None:       # older seasons only have the V4_O columns; other variants never see them
+        feats = add_older_rows(feats, older_rows)
     for c in feats.columns:
         if feats[c].dtype == "float64":
             feats[c] = feats[c].astype("float32")
@@ -726,6 +786,21 @@ VARIANTS = {
     # recency weighting, tail shrinking, the DC term).
     "v4_plus": {"features": V4 + G_R10 + G_DC + G_EFL_TEAM + G_ROT + G_MGR + G_ABS_FLAGS + G_H2H,
                 "post": "cop_prod", "tree_frac": 0.5, "scale_trees": False},
+    # 2026-12-31: which seasons to train on, and how much each counts (all on top of v4_trees05, which
+    # trains on every season since 2020-21 equally). The features keep reading the whole history.
+    "v4_no2021": {"features": V4, "post": "cop_prod", "tree_frac": 0.5, "exclude": [EMPTY_STADIUMS]},
+    "v4_home21": {"features": [HOME_MASKED if c == "was_home__v4" else c for c in V4], "post": "cop_prod",
+                  "tree_frac": 0.5},
+    "v4_last3": {"features": V4, "post": "cop_prod", "tree_frac": 0.5, "max_seasons": 3},
+    "v4_hl2": {"features": V4, "post": "cop_prod", "tree_frac": 0.5, "halflife": 2.0},
+    "v4_hl4": {"features": V4, "post": "cop_prod", "tree_frac": 0.5, "halflife": 4.0},
+    # seasons with defensive-contribution points (2025-26 on) count three times
+    "v4_rules3": {"features": V4, "post": "cop_prod", "tree_frac": 0.5, "boost": ("2025-26", 3.0)},
+    "v4_xg22": {"features": V4_X, "post": "cop_prod", "tree_frac": 0.5},
+    "v4_old": {"features": V4_O, "post": "cop_prod", "tree_frac": 0.5, "older": True},
+    "v4_old_hl4": {"features": V4_O, "post": "cop_prod", "tree_frac": 0.5, "older": True, "halflife": 4.0},
+    # the older seasons' effect on the features alone (longer careers and team ratings), without their rows
+    "v4_old_feats": {"features": V4_O, "post": "cop_prod", "tree_frac": 0.5},
     # ... plus the two training settings that leaned positive (min_child_weight 200; Tweedie objective)
     "v4_plus_tuned": {"features": V4 + G_R10 + G_DC + G_EFL_TEAM + G_ROT + G_MGR + G_ABS_FLAGS + G_H2H,
                       "post": "cop_prod", "tree_frac": 0.5, "scale_trees": False,
@@ -969,7 +1044,7 @@ def _xgb_fold(tr, va, te, both, cols, p, spec, curve: bool, adjust=None) -> tupl
     shrink, when given) and the refit's top features."""
     import xgboost as xgb
     m = xgb.XGBRegressor(n_estimators=NMAX, early_stopping_rounds=PATIENCE_FIT, **p)
-    m.fit(tr[cols], _target(tr, spec), sample_weight=_weights(tr, spec.get("halflife")),
+    m.fit(tr[cols], _target(tr, spec), sample_weight=_weights(tr, spec.get("halflife"), spec.get("boost")),
           eval_set=[(va[cols], _eval_target(va, spec))], verbose=False)
     valid = m.evals_result()["validation_0"]["rmse"]
     best = _patience_stop(valid, PATIENCE)
@@ -978,7 +1053,7 @@ def _xgb_fold(tr, va, te, both, cols, p, spec, curve: bool, adjust=None) -> tupl
     pe = m.predict(te[cols], iteration_range=(0, used)) + dc_es
     n_refit = _refit_trees(used, len(both), len(tr), spec)
     m2 = xgb.XGBRegressor(n_estimators=n_refit, **p)
-    m2.fit(both[cols], _target(both, spec), sample_weight=_weights(both, spec.get("halflife")), verbose=False)
+    m2.fit(both[cols], _target(both, spec), sample_weight=_weights(both, spec.get("halflife"), spec.get("boost")), verbose=False)
     dc_rf, alpha_rf = _dc_add(te, both, spec)
     pr = m2.predict(te[cols]) + dc_rf
     info = {"best_iter": best + 1, "used_trees": used, "trained": len(valid), "n_refit": n_refit,
@@ -1003,12 +1078,22 @@ def _xgb_fold(tr, va, te, both, cols, p, spec, curve: bool, adjust=None) -> tupl
     return pe, pr, info
 
 
-def _weights(df, halflife):
-    if not halflife:
+def _weights(df, halflife, boost=None):
+    """Row weights by season (mean 1): halved every `halflife` seasons back from the newest, and
+    `boost` = (first season, factor) multiplies that season and later ones."""
+    if not halflife and not boost:
         return None
-    idx = df["season"].map({s: k for k, s in enumerate(SEASONS)}).astype(float)
-    w = 0.5 ** ((idx.max() - idx) / halflife)
+    start = df["season"].str[:4].astype(float)
+    w = 0.5 ** ((start.max() - start) / halflife) if halflife else pd.Series(1.0, index=df.index)
+    if boost:
+        w = w.where(df["season"] < boost[0], w * boost[1])
     return (w / w.mean()).to_numpy()
+
+
+def _training_seasons(pool: list, spec: dict) -> list:
+    """The earlier seasons a variant trains on, its validation season last."""
+    pool = [s for s in pool if s not in spec.get("exclude", ())]
+    return pool[-spec["max_seasons"]:] if spec.get("max_seasons") else pool
 
 
 def _patience_stop(curve, patience):
@@ -1262,15 +1347,17 @@ def _seed_line(name, season, seed, info) -> str:
 def run_variant(feats: pd.DataFrame, name: str, spec: dict, sink: Sink = None) -> dict:
     cols = spec.get("features", CURRENT)
     params = spec.get("params", P)
-    present = [s for s in SEASONS if s in set(feats["season"])]
+    seasons = (OLDER_SEASONS if spec.get("older") else []) + SEASONS
+    present = [s for s in seasons if s in set(feats["season"])]
     res = {"variant": name, "features": len(cols), "folds": {}}
     tail = TailHistory(spec["tail"]) if spec.get("tail") else None
     for test_season in sorted(TEST_SEASONS):        # chronological: a tail shrink fits on earlier folds
         if test_season not in present:
             continue
-        pool = [s for s in present if s < test_season]
-        if spec.get("max_seasons"):
-            pool = pool[-spec["max_seasons"]:]
+        pool = _training_seasons([s for s in present if s < test_season], spec)
+        if len(pool) < 2:       # one season to validate on and none to train on (v4_no2021, 2022-23)
+            print(f"  {name} {test_season}: skipped, only {len(pool)} earlier season", flush=True)
+            continue
         valid_s, train_s = pool[-1], pool[:-1]
         tr = feats[feats["season"].isin(train_s)]
         va = feats[feats["season"] == valid_s]
@@ -1330,9 +1417,7 @@ def run_inseason(feats, spec, season, cols, params, present, name="", sink=None,
     replay only starts its history, isn't scored, and returns None."""
     import xgboost as xgb
 
-    pool = [s for s in present if s < season]
-    if spec.get("max_seasons"):
-        pool = pool[-spec["max_seasons"]:]
+    pool = _training_seasons([s for s in present if s < season], spec)
     valid_s, train_s = pool[-1], pool[:-1]
     tr = feats[feats["season"].isin(train_s)]
     va = feats[feats["season"] == valid_s]
@@ -1363,7 +1448,7 @@ def run_inseason(feats, spec, season, cols, params, present, name="", sink=None,
             print(f"  inseason {season} seed {seed}: best {n_reg}/{n_cls}", flush=True)
             continue
         m = xgb.XGBRegressor(n_estimators=NMAX, early_stopping_rounds=PATIENCE, **p)
-        m.fit(tr[cols], _target(tr, spec), sample_weight=_weights(tr, spec.get("halflife")),
+        m.fit(tr[cols], _target(tr, spec), sample_weight=_weights(tr, spec.get("halflife"), spec.get("boost")),
               eval_set=[(va[cols], _eval_target(va, spec))], verbose=False)
         best, _ = _stop_trees(m, va, tr, cols, int(m.best_iteration) + 1, spec)
         if spec.get("post") == "cop_fit":
@@ -1377,7 +1462,7 @@ def run_inseason(feats, spec, season, cols, params, present, name="", sink=None,
                 continue
             n = _refit_trees(best, len(seen), len(tr), spec)
             m2 = xgb.XGBRegressor(n_estimators=n, **p)
-            m2.fit(seen[cols], _target(seen, spec), sample_weight=_weights(seen, spec.get("halflife")), verbose=False)
+            m2.fit(seen[cols], _target(seen, spec), sample_weight=_weights(seen, spec.get("halflife"), spec.get("boost")), verbose=False)
             out.loc[block.index] = m2.predict(block[cols]) + _dc_add(block, seen, spec)[0]
         finish(seed, out.to_numpy())
         print(f"  inseason {season} seed {seed}: best {best}", flush=True)

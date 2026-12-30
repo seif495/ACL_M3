@@ -40,6 +40,7 @@ data/live/
 # Bookmaker odds from football-data.co.uk (scripts/data/fetch_odds.py): free for private use,
 # not for redistribution
 data/odds/
+data/older_seasons/
 
 # TypeScript incremental build info
 *.tsbuildinfo

@@ -57,7 +57,8 @@ FD_TO_GRAPH = {
 }
 
 # Price columns: (home, draw, away, over 2.5, under 2.5), first choice then fallback
-PRE_CLOSING = [("AvgH", "AvgD", "AvgA", "Avg>2.5", "Avg<2.5"), ("B365H", "B365D", "B365A", "B365>2.5", "B365<2.5")]
+PRE_CLOSING = [("AvgH", "AvgD", "AvgA", "Avg>2.5", "Avg<2.5"), ("B365H", "B365D", "B365A", "B365>2.5", "B365<2.5"),
+               ("BbAvH", "BbAvD", "BbAvA", "BbAv>2.5", "BbAv<2.5")]    # Betbrain averages, before 2019-20
 CLOSING = [("AvgCH", "AvgCD", "AvgCA", "AvgC>2.5", "AvgC<2.5"),
            ("B365CH", "B365CD", "B365CA", "B365C>2.5", "B365C<2.5")]
 

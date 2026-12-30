@@ -78,6 +78,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python -m scripts.data.fetch_fpl_snapshots || echo "::warning::snapshot refresh failed; using the committed data/fpl_snapshots.csv"
+      # 2016-17 .. 2019-20 (matches and odds) and 2022-23's expected goals, for v4_old* and v4_xg22
+      - name: Fetch the older seasons
+        if: contains(inputs.variants, 'v4_old') || contains(inputs.variants, 'v4_xg22')
+        run: |
+          python -m scripts.data.fetch_older_seasons
+          python -m scripts.data.fetch_odds --no-fixtures --seasons 2016-17,2017-18,2018-19,2019-20
       - run: python -m scripts.analysis.ml_backtest features --out feats.pkl.gz
       - uses: actions/upload-artifact@v4
         with:

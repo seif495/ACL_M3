@@ -60,7 +60,12 @@ export function ChatMessage({ message, onAsk, askDisabled, showFollowUps = false
       transition={{ duration: 0.18, ease: 'easeOut' }}
       className={cn('flex gap-3', isUser ? 'justify-end' : 'justify-start')}
     >
-      {!isUser && <AssistantMark tone={isError ? 'danger' : 'accent'} />}
+      {/* Not on phones, where its column would narrow every answer */}
+      {!isUser && (
+        <span className="hidden sm:block">
+          <AssistantMark tone={isError ? 'danger' : 'accent'} />
+        </span>
+      )}
       <div className={cn('min-w-0', isUser ? 'max-w-[85%] sm:max-w-[75%]' : 'flex-1')}>
         <p className="sr-only">
           {isUser ? 'You' : 'Assistant'} at {timeLabel(message.timestamp)}:
@@ -76,7 +81,7 @@ export function ChatMessage({ message, onAsk, askDisabled, showFollowUps = false
             {streaming && !message.content && cards.length === 0 ? (
               <>
                 <Working label="Searching the knowledge graph…" />
-                <AnswerCardSkeleton className="mt-3 max-w-xl" />
+                <AnswerCardSkeleton className="mt-3" />
               </>
             ) : (
               <>

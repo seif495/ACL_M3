@@ -111,7 +111,7 @@ export function AppShell() {
       {season?.next_gameweek && season.next_deadline && (
         <DeadlineBar gameweek={season.next_gameweek} deadline={season.next_deadline} />
       )}
-      <main id="main" tabIndex={-1} className={cn('flex-1 focus:outline-none', fullHeight && 'flex min-h-0 flex-col overflow-hidden')}>
+      <main id="main" tabIndex={-1} className={cn('flex-1 focus:outline-none', fullHeight && 'relative flex min-h-0 flex-col overflow-hidden')}>
         <Outlet />
       </main>
       {!fullHeight && <SiteFooter />}

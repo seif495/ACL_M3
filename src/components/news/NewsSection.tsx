@@ -111,29 +111,121 @@ function UpdateRow({ u }: { u: FplNewsUpdate }) {
   );
 }
 
+/** How many headlines the Home page opens with; its lower news section starts after them. */
+const TOP_HEADLINES = 5;
+
+function useNews(team?: string) {
+  return useQuery({
+    queryKey: ['news', team ?? 'all'],
+    queryFn: () => apiService.getNews(team),
+    staleTime: 5 * 60_000,
+  });
+}
+
+/** Source and age, under a headline. */
+function Byline({ article, className }: { article: GuardianArticle; className?: string }) {
+  return (
+    <span className={cn('flex items-center gap-1.5 text-micro', className)}>
+      <span className="font-semibold">The Guardian</span>
+      {article.published && <span>· {ago(article.published)}</span>}
+      <span className="sr-only">(opens theguardian.com)</span>
+    </span>
+  );
+}
+
+function HeadlinePhoto({ src, className }: { src: string | null; className?: string }) {
+  const [ok, setOk] = useState(true);
+  return src && ok ? (
+    <img src={src} alt="" onError={() => setOk(false)} className={cn('object-cover transition-transform duration-500 group-hover:scale-[1.04]', className)} />
+  ) : (
+    <span className={cn('flex items-center justify-center bg-surface-2 text-fg-subtle', className)}>
+      <Newspaper className="h-6 w-6" aria-hidden="true" />
+    </span>
+  );
+}
+
+const HEADLINE_LINK =
+  'group overflow-hidden rounded-lg border border-white/10 transition hover:border-white/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent';
+
+/**
+ * The newest Guardian headlines, opening the Home page: a lead story over its photo with the next
+ * four beside it (two on phones, so the gameweek stays close). Nothing at all without headlines.
+ */
+export function TopHeadlines({ className }: { className?: string }) {
+  const { data, isLoading } = useNews();
+  const [lead, ...rest] = (data?.guardian.articles ?? []).slice(0, TOP_HEADLINES);
+  const grid = 'grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]';
+
+  if (isLoading) {
+    return (
+      <div className={className}>
+        <Skeleton className="mb-3 h-7 w-48 rounded-md" />
+        <div className={grid}>
+          <Skeleton className="h-56 rounded-lg sm:h-80 lg:h-[23rem]" />
+          <Skeleton className="h-[10.75rem] rounded-lg sm:h-[22.25rem] lg:h-[23rem]" />
+        </div>
+      </div>
+    );
+  }
+  if (!lead) return null;
+
+  return (
+    <section aria-labelledby="top-headlines" className={className}>
+      <SectionHeading id="top-headlines" title="Latest headlines" />
+      <div className={grid}>
+        <a href={lead.url} target="_blank" rel="noopener noreferrer" className={cn(HEADLINE_LINK, 'relative isolate flex h-56 items-end sm:h-80 lg:h-[23rem]')}>
+          <HeadlinePhoto src={lead.thumbnail} className="absolute inset-0 -z-10 h-full w-full object-[center_25%]" />
+          <span aria-hidden="true" className="absolute inset-0 -z-10 bg-gradient-to-t from-black/90 via-black/50 to-transparent" />
+          <span className="block w-full p-4 sm:p-5">
+            <h3 className="line-clamp-3 font-display text-h3 font-bold leading-snug text-fg sm:text-h1">{lead.title}</h3>
+            {lead.summary && <span className="mt-1 hidden text-data text-fg sm:line-clamp-2">{lead.summary}</span>}
+            <Byline article={lead} className="mt-2 text-fg" />
+          </span>
+        </a>
+        {rest.length > 0 && (
+          <ul className="flex min-w-0 flex-col gap-3 lg:h-[23rem]">
+            {rest.map((a, i) => (
+              <li key={a.id} className={cn('min-h-0 flex-1', i >= 2 && 'hidden sm:block')}>
+                <a href={a.url} target="_blank" rel="noopener noreferrer" className={cn(HEADLINE_LINK, 'flex h-20 items-stretch bg-black/30 backdrop-blur-md lg:h-full')}>
+                  <span className="w-24 shrink-0 overflow-hidden sm:w-28">
+                    <HeadlinePhoto src={a.thumbnail} className="h-full w-full" />
+                  </span>
+                  <span className="flex min-w-0 flex-1 flex-col justify-center px-3 py-2">
+                    <h3 className="line-clamp-2 text-sm font-semibold leading-snug text-fg group-hover:text-accent">{a.title}</h3>
+                    <Byline article={a} className="mt-1 text-fg-muted" />
+                  </span>
+                </a>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </section>
+  );
+}
+
 /**
  * News: Guardian headlines (when the server has a key) as photo cards, and our own FPL news
  * (availability updates and price changes) beside them. `team` narrows both to one club.
+ * `afterTop` leaves out the headlines `TopHeadlines` already shows.
  */
 export function NewsSection({
   team,
   title = 'Latest news',
   articles = 5,
   showUpdates = true,
+  afterTop = false,
 }: {
   team?: string;
   title?: string;
   articles?: number;
   /** The FPL availability list (Home has its own team-news panel). */
   showUpdates?: boolean;
+  afterTop?: boolean;
 }) {
   const dialog = usePlayerDialog();
-  const { data, isLoading } = useQuery({
-    queryKey: ['news', team ?? 'all'],
-    queryFn: () => apiService.getNews(team),
-    staleTime: 5 * 60_000,
-  });
-  const guardian = (data?.guardian.articles ?? []).slice(0, articles);
+  const { data, isLoading } = useNews(team);
+  const guardian = (data?.guardian.articles ?? []).slice(afterTop ? TOP_HEADLINES : 0).slice(0, articles);
   const updates = showUpdates ? (data?.fpl.updates ?? []).slice(0, 8) : [];
   const prices = (data?.fpl.prices ?? []).slice(0, 6);
 

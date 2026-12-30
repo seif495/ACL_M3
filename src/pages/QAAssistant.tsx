@@ -235,8 +235,9 @@ export function QAAssistant() {
         )}
       >
         {/* Messages */}
-        <div ref={scrollRef} onScroll={onScroll} className="row-start-1 min-h-0 overflow-y-auto lg:col-start-1">
-          <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col px-4 py-6 sm:px-6">
+        {/* relative: visually hidden text is absolutely positioned, and would otherwise stretch the page */}
+        <div ref={scrollRef} onScroll={onScroll} className="relative row-start-1 min-h-0 overflow-y-auto lg:col-start-1">
+          <div className="mx-auto flex min-h-full w-full max-w-5xl flex-col px-3 py-6 sm:px-6">
             {isEmpty ? (
               <div className="my-auto flex flex-col items-center py-8 text-center">
                 <span className="mb-4 inline-flex h-12 w-12 items-center justify-center rounded-full bg-brand text-accent ring-1 ring-brand-2">
@@ -283,7 +284,7 @@ export function QAAssistant() {
 
         {/* Composer */}
         <div className="row-start-3 shrink-0 border-t border-line bg-bg lg:col-start-1 lg:row-start-2">
-          <div className="mx-auto w-full max-w-3xl px-4 py-3 sm:px-6">
+          <div className="mx-auto w-full max-w-5xl px-3 py-3 sm:px-6">
             {!neo4jConnected && (
               <div
                 role="status"

@@ -45,6 +45,9 @@ SETTLED_TTL_SECONDS = 600
 TOP_SCORERS = 10
 HAULS_PER_POSITION = 3
 CALLS_PER_LIST = 5
+DIFFERENTIALS = 12           # about as tall as the squads beside it
+DIFFERENTIAL_BELOW = 10.0  # % of managers owning him at the deadline, as on Insights
+DIFFERENTIAL_MIN_POINTS = 6
 CALLS_POOL = 20            # "calls" are judged among the model's 20 highest predictions
 BONUS_AWARDS = (3, 2, 1)
 POSITIONS = ("GK", "DEF", "MID", "FWD")
@@ -145,6 +148,47 @@ def overlay_live_fixtures(fixtures: List[Dict[str, Any]], feed: Optional[Dict[st
             row["minutes"] = live.get("minutes")
         out.append(row)
     return out
+
+
+def ownership_at_deadline(gameweek: int, season: str = CURRENT_SEASON) -> Dict[int, float]:
+    """{element: % of managers who owned him in the gameweek}: our last capture before its
+    deadline, else the season CSV's `selected` counts. A gameweek's managers are all its counts
+    over 15; the highest total up to it is used, because the CSV holds only part of a gameweek
+    that is still being played."""
+    import pandas as pd
+    snapshot = os.path.join(ss.live_dir(), "element_snapshots", season, f"gw{int(gameweek):02d}.csv")
+    name = (ss.read_meta(season).get("files") or {}).get("season") or f"FPL_{season[:4]}_{int(season[:4]) + 1}.csv"
+    csv = os.path.join(ss.live_dir(), name)
+
+    def load() -> Dict[int, float]:
+        if os.path.exists(snapshot):
+            df = pd.read_csv(snapshot, usecols=["element", "captured_at", "selected_by_percent"]).dropna()
+            if len(df):
+                last = df.sort_values("captured_at").groupby("element")["selected_by_percent"].last()
+                return {int(e): float(v) for e, v in last.items()}
+        if not os.path.exists(csv):
+            return {}
+        df = pd.read_csv(csv, usecols=lambda c: c in ("element", "GW", "selected"))
+        if "selected" not in df.columns:
+            return {}
+        counts = df[df["GW"] <= int(gameweek)].groupby(["GW", "element"])["selected"].max()   # doubles repeat it
+        managers = counts.groupby("GW").sum().max() / 15 if len(counts) else 0
+        if not managers or int(gameweek) not in counts.index.get_level_values("GW"):
+            return {}
+        return {int(e): round(100 * float(v) / managers, 1) for e, v in counts.loc[int(gameweek)].items()}
+
+    return ss._cached(("gameweek-page-ownership", season, int(gameweek), snapshot, ss._mtime(snapshot),
+                       csv, ss._mtime(csv)), load)
+
+
+def differentials(actual: Dict[int, Dict[str, int]], owned: Dict[int, float], directory: Dict[int, Dict[str, Any]],
+                  photo_for: Optional[ss.PhotoFn], n: int = DIFFERENTIALS) -> List[Dict[str, Any]]:
+    """The best scores (6+ points) among players few managers owned, the least owned first on ties."""
+    pool = [(e, v) for e, v in actual.items()
+            if (v.get("points") or 0) >= DIFFERENTIAL_MIN_POINTS and owned.get(e, 100.0) < DIFFERENTIAL_BELOW]
+    pool.sort(key=lambda ev: (-ev[1]["points"], owned[ev[0]], ev[0]))
+    return [player_row(e, directory, photo_for, points=int(v["points"]), minutes=int(v.get("minutes") or 0),
+                       ownership=owned[e]) for e, v in pool[:n]]
 
 
 def top_scorers(actual: Dict[int, Dict[str, int]], directory: Dict[int, Dict[str, Any]],
@@ -308,17 +352,27 @@ def manager_summary(view: Dict[str, Any], gameweek: int) -> Optional[Dict[str, A
     current = view.get("current") or {}
     if int(current.get("gameweek") or 0) == gameweek and current.get("result"):
         r = current["result"]
-        players = [{k: p.get(k) for k in ("name", "web_name", "position", "points", "minutes", "multiplier",
-                                          "captain", "vice_captain", "subbed_in", "subbed_out")}
-                   for p in r.get("players") or [] if p.get("counted")]
-        players.sort(key=lambda p: -((p["points"] or 0) * (p["multiplier"] or 0)))
+        # The scored players carry no club or photo; the entry's squad does
+        squad = {p.get("element"): p for p in current.get("squad") or []}
+        def short(p: Dict[str, Any]) -> Dict[str, Any]:
+            return {**{k: p.get(k) for k in ("name", "web_name", "position", "points", "minutes", "multiplier",
+                                             "captain", "vice_captain", "subbed_in", "subbed_out")},
+                    **{k: (squad.get(p.get("element")) or {}).get(k) for k in ("team", "photo")}}
+
+        # The team that counts, goalkeeper to forwards like the model's squad (all 15 on a bench
+        # boost), then the rest in bench order
+        scored = r.get("players") or []
+        players = [short(p) for p in sorted((p for p in scored if p.get("counted")),
+                                            key=lambda p: POSITIONS.index(p["position"]) if p.get("position") in POSITIONS else 9)]
+        bench = [short(p) for p in sorted((p for p in scored if not p.get("counted")), key=lambda p: p.get("bench_order") or 0)]
         moves = [{"out": (t.get("out") or {}).get("web_name") or (t.get("out") or {}).get("name"),
                   "in": (t.get("in") or {}).get("web_name") or (t.get("in") or {}).get("name")}
                  for t in current.get("transfers") or []]
         return {"status": current.get("status"), "points": r["points"], "gross": r.get("gross"),
                 "hit_cost": r.get("hit_cost"), "chip": r.get("chip"), "captain": r.get("captain"),
                 "gw_average": r.get("gw_average"), "gw_highest": r.get("gw_highest"), "total": r.get("total"),
-                "live": r.get("live"), "league": r.get("league"), "transfers": moves, "players": players[:15]}
+                "live": r.get("live"), "league": r.get("league"), "transfers": moves, "players": players,
+                "bench": bench, "bench_points": r.get("bench_points")}
     row = next((h for h in view.get("history") or [] if int(h.get("gameweek") or 0) == gameweek), None)
     if row is None:
         return None
@@ -328,7 +382,7 @@ def manager_summary(view: Dict[str, Any], gameweek: int) -> Optional[Dict[str, A
             "league": {"id": row.get("league_id"), "name": row.get("league_name"), "rank": row.get("league_rank"),
                        "size": row.get("league_size"), "percentile": row.get("percentile")}
             if row.get("league_rank") is not None else None,
-            "transfers": [], "transfer_count": row.get("transfers"), "players": []}
+            "transfers": [], "transfer_count": row.get("transfers"), "players": [], "bench": [], "bench_points": None}
 
 
 # ------------------------------------------------------------------ payload
@@ -380,12 +434,18 @@ def build_gameweek(gameweek: int, conn: Optional[Conn], photo_for: Optional[ss.P
         "fpl_highest": event.get("highest_score") or None,
         "live": {"fetched_at": feed["fetched_at"]} if feed else None,
         "fixtures": fixtures, "top_scorers": [], "bonus": [], "hauls": {}, "dream_team": None,
+        "differentials": [],
         "model_squad": None, "ml_manager": None, "calls": None, "notes": notes,
     }
     if state == "upcoming":
         return payload
 
     payload["top_scorers"] = top_scorers(actual, directory, photo_for, bps=bps_lookup(feed))
+    try:
+        payload["differentials"] = differentials(actual, ownership_at_deadline(gameweek, season), directory, photo_for)
+    except Exception as exc:
+        logger.warning("Gameweek page: ownership failed: %s", exc)
+        notes.append("Ownership couldn't be read, so there are no differentials.")
     if state == "live":
         payload["bonus"] = bonus_tables(feed, fixtures, directory, photo_for)
     else:

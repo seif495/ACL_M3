@@ -1,5 +1,7 @@
-import type { ReactNode } from 'react';
-import { Card, Chip, SectionHeading } from '../ui';
+import { useId, useState, type ReactNode } from 'react';
+import { ChevronDown } from 'lucide-react';
+import { Button, Card, Chip, SectionHeading } from '../ui';
+import { cn } from '../../utils/cn';
 import type { GameweekManager, GameweekModelSquad, GameweekSquadPlayer } from '../../services/gameweekApi';
 import { PlayerLine } from './PlayerLine';
 
@@ -37,12 +39,12 @@ function Versus({ points, average, highest }: { points: number; average: number 
   );
 }
 
-function Counted({ players }: { players: GameweekSquadPlayer[] }) {
+function PlayerList({ players, id }: { players: GameweekSquadPlayer[]; id?: string }) {
   return (
-    <ul>
+    <ul id={id}>
       {players.map((p) => {
         const mult = p.multiplier ?? 1;
-        const tags = [p.captain ? 'C' : p.vice_captain ? 'VC' : null, p.subbed_in ? 'came on' : null].filter(Boolean);
+        const tags = [p.captain ? 'Captain' : p.vice_captain ? 'Vice-captain' : null, p.subbed_in ? 'came on' : p.subbed_out ? 'replaced' : null].filter(Boolean);
         return (
           <PlayerLine
             key={p.name}
@@ -61,6 +63,38 @@ function Counted({ players }: { players: GameweekSquadPlayer[] }) {
   );
 }
 
+/** The team that counts, with the bench behind a button. */
+function Squad({ players, bench = [], benchPoints }: { players: GameweekSquadPlayer[]; bench?: GameweekSquadPlayer[]; benchPoints?: number | null }) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  return (
+    <>
+      <PlayerList players={players} />
+      {bench.length > 0 && (
+        <>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => setOpen((v) => !v)}
+            aria-expanded={open}
+            aria-controls={open ? id : undefined}
+            icon={<ChevronDown className={cn('h-4 w-4 transition-transform', open && 'rotate-180')} aria-hidden="true" />}
+            className="mt-3 w-full"
+          >
+            {open ? 'Hide bench' : 'Show bench'}
+            {benchPoints != null && ` (${benchPoints} ${benchPoints === 1 ? 'point' : 'points'})`}
+          </Button>
+          {open && (
+            <div className="mt-2">
+              <PlayerList players={bench} id={id} />
+            </div>
+          )}
+        </>
+      )}
+    </>
+  );
+}
+
 export function ModelSquadCard({ squad }: { squad: GameweekModelSquad }) {
   return (
     <Card>
@@ -71,8 +105,7 @@ export function ModelSquadCard({ squad }: { squad: GameweekModelSquad }) {
         action={squad.live ? <Chip tone="warning">Live</Chip> : undefined}
       />
       <Versus points={squad.points} average={squad.fpl_average} highest={squad.fpl_highest} />
-      <Counted players={squad.starters} />
-      <p className="mt-2 text-data text-fg-subtle">Bench: {squad.bench_points} points</p>
+      <Squad players={squad.starters} bench={squad.bench} benchPoints={squad.bench_points} />
     </Card>
   );
 }
@@ -103,7 +136,7 @@ export function ManagerCard({ manager }: { manager: GameweekManager }) {
         )}
         {!manager.transfers.length && manager.transfer_count ? <span>{manager.transfer_count} transfers</span> : null}
       </div>
-      {manager.players.length > 0 && <Counted players={manager.players.slice(0, 6)} />}
+      {manager.players.length > 0 && <Squad players={manager.players} bench={manager.bench} benchPoints={manager.bench_points} />}
     </Card>
   );
 }

@@ -423,6 +423,61 @@ H2H_LEVEL_APPS = 10   # the player's level for h2h: points per appearance over t
 H2H_PRIOR = 5.0       # h2h mean shrunk toward 0 as if there were 5 more meetings at the player's level
 
 
+# Long-run scoring (2026-12-31, the user's idea): what a player has done over his whole recorded
+# career (2020-21 on), which the model otherwise sees only as this season's average and his price.
+# Per match of 60+ minutes, shrunk by LONG_RUN_K matches towards his position's 2020-21 average (a
+# season every fold trains on, so nothing about a test season enters).
+LONG_RUN_K = 10.0
+LONG_RUN_STATS = {"pts": "total_points", "thr": "threat", "cre": "creativity", "gi": "goal_involvements"}
+G_LR_POINTS = ["lr_pts", "lr_pts_prev", "lr_pts_last", "lr_season_total", "lr_apps"]
+G_LR_ATTACK = ["lr_thr", "lr_cre", "lr_gi", "lr_thr_prev", "lr_gi_prev"]
+
+
+def long_run_features(history: pd.DataFrame, identity: pd.Series) -> pd.DataFrame:
+    """G_LR_POINTS + G_LR_ATTACK by row_id, from earlier gameweeks only. lr_<stat>: career so far,
+    this season included; lr_<stat>_prev: earlier seasons only; lr_pts_last: last season;
+    lr_season_total: average points per earlier season he played in (NaN without one);
+    lr_apps: career matches of 60+ minutes."""
+    d = history[["row_id", "season", "GW", "position", "minutes", "total_points", "threat", "creativity"]].copy()
+    d["goal_involvements"] = history["goals_scored"].fillna(0) + history["assists"].fillna(0)
+    d["player"] = identity.to_numpy()
+    d["app"] = (d["minutes"] >= 60).astype(float)
+    for k, col in LONG_RUN_STATS.items():
+        d[k] = d[col].astype(float).fillna(0.0) * d["app"]
+    d["all_pts"] = d["total_points"].astype(float).fillna(0.0)
+    cols = ["app", "all_pts", *LONG_RUN_STATS]
+    first = d[d["season"] == d["season"].min()].groupby("position")[["app", *LONG_RUN_STATS]].sum()
+    prior = first[list(LONG_RUN_STATS)].div(first["app"].replace(0, np.nan), axis=0)
+
+    gws = d.groupby(["player", "season", "GW"])[cols].sum().sort_index()
+    career = gws.groupby(level="player").cumsum() - gws                      # before the gameweek
+    seasons = d.groupby(["player", "season"])[cols].sum().sort_index()
+    seasons["n"] = 1.0
+    earlier = seasons.groupby(level="player").cumsum() - seasons             # before the season
+    order = {s: i for i, s in enumerate(sorted(d["season"].unique()))}
+    last = seasons.reset_index()
+    last["i"] = last["season"].map(order) + 1
+    last = last.set_index(["player", "i"])
+
+    key_gw = pd.MultiIndex.from_frame(d[["player", "season", "GW"]])
+    key_s = pd.MultiIndex.from_frame(d[["player", "season"]])
+    key_l = pd.MultiIndex.from_arrays([d["player"], d["season"].map(order)])
+    now, prev = career.reindex(key_gw).fillna(0.0), earlier.reindex(key_s).fillna(0.0)
+    lst = last[cols].reindex(key_l).fillna(0.0)
+
+    def rate(table, k):
+        p = d["position"].map(prior[k]).to_numpy(dtype=float)
+        return (table[k].to_numpy() + LONG_RUN_K * p) / (table["app"].to_numpy() + LONG_RUN_K)
+
+    out = pd.DataFrame({
+        "lr_pts": rate(now, "pts"), "lr_pts_prev": rate(prev, "pts"), "lr_pts_last": rate(lst, "pts"),
+        "lr_season_total": (prev["all_pts"] / prev["n"].replace(0, np.nan)).to_numpy(), "lr_apps": now["app"].to_numpy(),
+        "lr_thr": rate(now, "thr"), "lr_cre": rate(now, "cre"), "lr_gi": rate(now, "gi"),
+        "lr_thr_prev": rate(prev, "thr"), "lr_gi_prev": rate(prev, "gi"),
+    }, index=d["row_id"].to_numpy())
+    return out
+
+
 def _head_to_head(df: pd.DataFrame) -> pd.DataFrame:
     """The player's record against this opponent over their earlier appearances against it:
     h2h_resid is the mean of (points - the player's level), shrunk toward 0 as if there were
@@ -551,7 +606,7 @@ SQUADS = True             # run/score --no-squads skips the squad solves
 ENS = -1                  # `seed` of a seed-averaged table in the .gw.parquet files
 EXTRA =G_P90 + G_R10 + G_DC + G_MGR + G_ROT + G_EFL_TEAM + G_EFL_PLAYER + G_OC_SCHED + G_OC_PLAYER + G_OC_STATUS
 EXTRA += G_ABS_FORM + G_ABS_FLAGS + G_ODDS + G_ODDS_CLOSE + G_MATCHUP + G_RATINGS + G_TRANSFERS
-EXTRA += G_SNAP_AVAIL + G_SP + [sn.COP] + G_H2H
+EXTRA += G_SNAP_AVAIL + G_SP + [sn.COP] + G_H2H + G_LR_POINTS + G_LR_ATTACK
 CURRENT_C = [f"{c}__c" for c in CURRENT]     # players keyed by FPL code
 CURRENT_D = [f"{c}__d" for c in CURRENT]     # ... and built from points without DC points
 CODE_COLS = CURRENT_C + CURRENT_D + ["total_points_d", "dc_pts", "dc_hat"]
@@ -581,6 +636,7 @@ def cmd_features(args) -> None:
     n = len(feats)
     feats = add_extra_features(feats, mk.load_transfers(live_csv=live_csv, live_season=live_season))
     feats = feats.join(code_keyed_features(history, identity), on="row_id")
+    feats = feats.join(long_run_features(history, identity), on="row_id")
     v4 = pm.build_features(history, extras=extras).set_index("row_id")[pm.feature_columns("v4")]
     feats = feats.join(v4.rename(columns=lambda c: f"{c}__v4"), on="row_id")
     print(f"v4 features in {time.time() - t0:.0f}s", flush=True)
@@ -726,6 +782,11 @@ VARIANTS = {
     # recency weighting, tail shrinking, the DC term).
     "v4_plus": {"features": V4 + G_R10 + G_DC + G_EFL_TEAM + G_ROT + G_MGR + G_ABS_FLAGS + G_H2H,
                 "post": "cop_prod", "tree_frac": 0.5, "scale_trees": False},
+    # 2026-12-31: long-run scoring on top of production (long_run_features): career, earlier-season and
+    # last-season points, long-run attacking output, and both
+    "v4_lr_pts": {"features": V4 + G_LR_POINTS, "post": "cop_prod", "tree_frac": 0.5},
+    "v4_lr_att": {"features": V4 + G_LR_ATTACK, "post": "cop_prod", "tree_frac": 0.5},
+    "v4_lr": {"features": V4 + G_LR_POINTS + G_LR_ATTACK, "post": "cop_prod", "tree_frac": 0.5},
     # ... plus the two training settings that leaned positive (min_child_weight 200; Tweedie objective)
     "v4_plus_tuned": {"features": V4 + G_R10 + G_DC + G_EFL_TEAM + G_ROT + G_MGR + G_ABS_FLAGS + G_H2H,
                       "post": "cop_prod", "tree_frac": 0.5, "scale_trees": False,

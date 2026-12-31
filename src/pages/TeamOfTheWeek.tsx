@@ -10,6 +10,7 @@ import {
 } from '../services/api';
 import {
   Card,
+  Chip,
   ClubCrest,
   Container,
   ErrorState,
@@ -39,14 +40,16 @@ import { displayName } from '../utils/playerNames';
 // The page's tabs: the two squads from /api/team-of-the-week, the model's past picks against what
 // they scored (/api/model-review), the season-long team the model manages (/api/ml-manager), and
 // a builder that re-runs the predicted squad under your own limits (/api/team-of-the-week/build).
+// `shadow` is a beta beside the ML manager (/api/ml-manager/shadow) that may be merged into it later.
 // `mode` in the URL; predicted is the default.
-type View = TeamOfWeekMode | 'review' | 'manager' | 'build';
+type View = TeamOfWeekMode | 'review' | 'manager' | 'shadow' | 'build';
 
 /** How often a gameweek being played refreshes its live points. */
 const LIVE_REFRESH_MS = 60_000;
 
+const OTHER_VIEWS: readonly string[] = ['actual', 'review', 'manager', 'shadow', 'build'];
 const parseView = (value: string | null): View =>
-  value === 'actual' || value === 'review' || value === 'manager' || value === 'build' ? value : 'predicted';
+  value != null && OTHER_VIEWS.includes(value) ? (value as View) : 'predicted';
 
 function fmtPoints(points: number, mode: TeamOfWeekMode) {
   return mode === 'predicted' ? points.toFixed(1) : String(Math.round(points));
@@ -138,13 +141,17 @@ export function TeamOfTheWeek() {
   });
 
   // Without a gameweek the backend picks the one being played, else the latest plan or result.
-  const managerGw = view === 'manager' ? requestedGw : undefined;
+  // The ML manager and its beta shadow share this query and view, under their own keys.
+  const isManager = view === 'manager' || view === 'shadow';
+  const managerGw = isManager ? requestedGw : undefined;
+  const managerKey = view === 'shadow' ? 'shadow-manager' : 'ml-manager';
   const manager = useQuery({
-    queryKey: ['ml-manager', managerGw ?? 'default'],
-    queryFn: () => apiService.getMlManager(managerGw),
-    placeholderData: keepPreviousData,
+    queryKey: [managerKey, managerGw ?? 'default'],
+    queryFn: () => (view === 'shadow' ? apiService.getShadowManager(managerGw) : apiService.getMlManager(managerGw)),
+    // Keep the last gameweek on screen while another loads, but never the other manager's.
+    placeholderData: (previous, query) => (query?.queryKey[0] === managerKey ? previous : undefined),
     staleTime: 5 * 60_000,
-    enabled: view === 'manager',
+    enabled: isManager,
     refetchInterval: (q) => {
       const gw = q.state.data?.current;
       const started = gw?.deadline ? Date.parse(gw.deadline) <= Date.now() : false;
@@ -179,6 +186,8 @@ export function TeamOfTheWeek() {
               ? 'How the model’s pick for a past gameweek actually did: each player’s predicted and real FPL points, against the average FPL score.'
               : view === 'manager'
                 ? 'A season-long team run by the Pitch Me model since GW9, under the game’s rules: a £100m budget, free transfers, hits and chips, ranked against the managers who started that week.'
+                : view === 'shadow'
+                  ? 'A beta of the ML manager that also follows what skilled FPL managers own, playing alongside the original to see which scores more.'
                 : view === 'build'
                   ? 'Change the budget, lock players in, leave others out or fix a formation, and the optimiser re-picks the best predicted squad. See how it compares with the default team and the most-owned template.'
                   : 'The best-performing XI of a finished gameweek, by actual FPL points.'
@@ -195,6 +204,14 @@ export function TeamOfTheWeek() {
           { value: 'review', label: 'Model vs actual' },
           { value: 'actual', label: 'Dream team' },
           { value: 'manager', label: 'ML manager' },
+          {
+            value: 'shadow',
+            label: (
+              <span className="inline-flex items-center gap-1.5">
+                Shadow manager <Chip tone="info">Beta</Chip>
+              </span>
+            ),
+          },
           { value: 'build', label: 'Build' },
         ]}
       />
@@ -206,18 +223,20 @@ export function TeamOfTheWeek() {
             setParams={(next) => setParams(next)}
             defaultPoints={team ? team.total_points : null}
           />
-        ) : view === 'manager' ? (
+        ) : view === 'manager' || view === 'shadow' ? (
           <MlManager
+            key={view}
+            shadow={view === 'shadow'}
             view={manager.data}
             error={manager.isError ? manager.error : undefined}
             selectedGameweek={managerGw}
             updating={manager.isFetching && !manager.isLoading}
             // The default gameweek keeps a plain URL (and shares the default query).
             onGameweekChange={(gw) =>
-              setParams(gw === manager.data?.default_gameweek ? { mode: 'manager' } : { mode: 'manager', gw: String(gw) })
+              setParams(gw === manager.data?.default_gameweek ? { mode: view } : { mode: view, gw: String(gw) })
             }
             onRetry={() => manager.refetch()}
-            onShowLatest={managerGw ? () => setParams({ mode: 'manager' }) : undefined}
+            onShowLatest={managerGw ? () => setParams({ mode: view }) : undefined}
           />
         ) : view === 'review' ? (
           <ModelReview

@@ -1,5 +1,5 @@
 import { useId, useState, type ReactNode } from 'react';
-import { ArrowLeftRight, ArrowUp, CalendarClock, CheckCircle2, Lock, Radio, type LucideIcon } from 'lucide-react';
+import { ArrowLeftRight, ArrowUp, CalendarClock, CheckCircle2, FlaskConical, Lock, Radio, type LucideIcon } from 'lucide-react';
 import {
   handleApiError,
   isNotFoundError,
@@ -7,6 +7,7 @@ import {
   type MlManagerGameweekRef,
   type MlManagerHistoryRow,
   type MlManagerView,
+  type ShadowManagerInfo,
 } from '../../services/api';
 import { cn } from '../../utils/cn';
 import {
@@ -55,6 +56,8 @@ import {
 // "ML manager" view of the Team of the Week page: a season-long team the points model runs under
 // the game's rules from GW9 on (transfers, hits, chips), compared with the managers who started
 // that same gameweek. The backend plans, locks and scores each gameweek; this only lays it out.
+// The beta shadow manager uses the same view (`shadow`): it plays like the ML manager but also follows
+// what skilled FPL managers own, and may be merged into the ML manager later.
 
 /** What the gameweek on show is: a plan that can still change, a locked team, or a scored one. */
 // live: locked, with a provisional result (FPL's live points, or the matches finished so far) until
@@ -194,7 +197,34 @@ function StatusBanner({ gw, phase, nextDeadline, jump }: StatusBannerProps) {
   );
 }
 
-function ManagerPitch({ gw, lineup, phase }: { gw: MlManagerGameweek; lineup: Lineup; phase: Phase }) {
+/** The shadow manager's beta note: what it is, that it may be merged, and what this plan used. */
+function BetaNote({ info }: { info?: ShadowManagerInfo }) {
+  return (
+    <Card className="flex items-start gap-3">
+      <FlaskConical className="mt-0.5 h-6 w-6 shrink-0 text-accent-2" aria-hidden="true" />
+      <div className="min-w-0 space-y-1">
+        <p className="flex flex-wrap items-center gap-2 font-display text-h3 font-bold text-fg">
+          Shadow manager <Chip tone="info">Beta</Chip>
+        </p>
+        <p className="text-data text-fg-muted">
+          A test version of the ML manager. It plays the same way, but also favours players that skilled FPL managers
+          own: people with at least two top-100,000 finishes in the last five seasons. If it keeps scoring more, it may
+          be merged into the original ML manager later.
+        </p>
+        {info && (
+          <p className="text-data text-fg-subtle">
+            It took over a copy of the ML manager&rsquo;s team in GW{info.since}, so both started level.
+            {info.managers != null && info.ownership_gameweek != null
+              ? ` This gameweek’s plan used ${info.managers} managers’ teams from GW${info.ownership_gameweek}.`
+              : ' No skilled managers’ teams were available for this gameweek’s plan, so it used the model alone.'}
+          </p>
+        )}
+      </div>
+    </Card>
+  );
+}
+
+function ManagerPitch({ gw, lineup, phase, name }: { gw: MlManagerGameweek; lineup: Lineup; phase: Phase; name: string }) {
   const dialog = usePlayerDialog();
   // In the shared image: photos through the proxy, no click targets
   const { exporting } = useExport();
@@ -202,8 +232,8 @@ function ManagerPitch({ gw, lineup, phase }: { gw: MlManagerGameweek; lineup: Li
   const bought = new Set(gw.transfers.map((t) => t.in.element));
   const label =
     hasPoints(phase)
-      ? `ML manager’s team for gameweek ${gw.gameweek}, after automatic substitutions${phase === 'live' ? ', live' : ''}`
-      : `ML manager’s team for gameweek ${gw.gameweek}, ${phase === 'planned' ? 'as planned' : 'as locked at the deadline'}`;
+      ? `${name}’s team for gameweek ${gw.gameweek}, after automatic substitutions${phase === 'live' ? ', live' : ''}`
+      : `${name}’s team for gameweek ${gw.gameweek}, ${phase === 'planned' ? 'as planned' : 'as locked at the deadline'}`;
 
   return (
     <Pitch label={label}>
@@ -255,12 +285,18 @@ function ManagerPitch({ gw, lineup, phase }: { gw: MlManagerGameweek; lineup: Li
                     </span>
                   </>
                 );
-                detail = (
-                  <>
-                    <span className="sr-only">, price </span>
-                    {money(p.now_cost)}
-                  </>
-                );
+                detail =
+                  p.skilled_share != null ? (
+                    <>
+                      <span aria-hidden="true">own {Math.round(p.skilled_share * 100)}%</span>
+                      <span className="sr-only">, owned by {Math.round(p.skilled_share * 100)}% of skilled managers</span>
+                    </>
+                  ) : (
+                    <>
+                      <span className="sr-only">, price </span>
+                      {money(p.now_cost)}
+                    </>
+                  );
                 marker = bought.has(p.element) ? (
                   <PhotoMarker icon={ArrowLeftRight} tone="accent-2" label="Bought this gameweek" />
                 ) : undefined;
@@ -351,6 +387,7 @@ function GameweekStats({ gw, phase, maxFreeTransfers, isStart }: { gw: MlManager
 
 function SeasonSummary({ view, live }: { view: MlManagerView; live?: { gameweek: number; points: number } | null }) {
   const { totals, history } = view;
+  const versus = view.shadow?.versus;
   const league = totals.league;
   const best = history.reduce<MlManagerHistoryRow | null>((b, r) => (b == null || r.points > b.points ? r : b), null);
   const scoredAny = totals.gameweeks > 0;
@@ -359,7 +396,7 @@ function SeasonSummary({ view, live }: { view: MlManagerView; live?: { gameweek:
   return (
     <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
       <StatCard
-        label="Season points"
+        label={versus ? `Points since GW${view.start_gameweek}` : 'Season points'}
         value={scoredAny ? totals.points : '–'}
         detail={
           (scoredAny ? `${plural(totals.gameweeks, 'gameweek')} since GW${view.start_gameweek}` : `First points after GW${view.start_gameweek}`) +
@@ -367,11 +404,23 @@ function SeasonSummary({ view, live }: { view: MlManagerView; live?: { gameweek:
         }
         highlight
       />
-      <StatCard
-        label={`Rank among GW${view.start_gameweek} starters`}
-        value={league ? rankText(league.rank) : '–'}
-        detail={league ? `of ${rankText(league.size)}${top ? ` · ${top}` : ''}` : 'Not available yet'}
-      />
+      {versus ? (
+        <StatCard
+          label="vs ML manager"
+          value={versus.gameweeks.length > 0 ? signed(versus.difference, 0) : '–'}
+          detail={
+            versus.gameweeks.length > 0
+              ? `${versus.shadow} against ${versus.ml_manager} points`
+              : `First comparison after GW${view.start_gameweek}`
+          }
+        />
+      ) : (
+        <StatCard
+          label={`Rank among GW${view.start_gameweek} starters`}
+          value={league ? rankText(league.rank) : '–'}
+          detail={league ? `of ${rankText(league.size)}${top ? ` · ${top}` : ''}` : 'Not available yet'}
+        />
+      )}
       <StatCard
         label="vs average"
         value={totals.vs_average != null ? signed(totals.vs_average, 0) : '–'}
@@ -382,8 +431,35 @@ function SeasonSummary({ view, live }: { view: MlManagerView; live?: { gameweek:
   );
 }
 
-function HistoryTable({ history }: { history: MlManagerHistoryRow[] }) {
+function HistoryTable({ history, shadow }: { history: MlManagerHistoryRow[]; shadow?: ShadowManagerInfo }) {
   const rows = [...history].reverse(); // newest first
+  const original = new Map(shadow?.versus.gameweeks.map((g) => [g.gameweek, g.ml_manager]));
+
+  // The shadow manager isn't ranked by FPL: its rows show the ML manager's points instead.
+  const comparison: Column<MlManagerHistoryRow> = shadow
+    ? {
+        key: 'original',
+        header: 'ML mgr',
+        description: 'The ML manager’s points in the same gameweek',
+        align: 'right',
+        render: (r) => <span className="text-fg-muted">{original.get(r.gameweek) ?? '–'}</span>,
+      }
+    : {
+        key: 'rank',
+        header: 'Rank',
+        description: 'Rank among the managers who started in the same gameweek',
+        align: 'right',
+        hideBelow: 'md',
+        render: (r) =>
+          r.league_rank != null ? (
+            <span>
+              {rankText(r.league_rank)}
+              {topShare(r.percentile) && <span className="block text-micro text-fg-subtle">{topShare(r.percentile)}</span>}
+            </span>
+          ) : (
+            <span className="text-fg-subtle">–</span>
+          ),
+      };
 
   const columns: Column<MlManagerHistoryRow>[] = [
     {
@@ -455,22 +531,7 @@ function HistoryTable({ history }: { history: MlManagerHistoryRow[] }) {
       align: 'right',
       render: (r) => <span className="font-semibold">{r.total}</span>,
     },
-    {
-      key: 'rank',
-      header: 'Rank',
-      description: 'Rank among the managers who started in the same gameweek',
-      align: 'right',
-      hideBelow: 'md',
-      render: (r) =>
-        r.league_rank != null ? (
-          <span>
-            {rankText(r.league_rank)}
-            {topShare(r.percentile) && <span className="block text-micro text-fg-subtle">{topShare(r.percentile)}</span>}
-          </span>
-        ) : (
-          <span className="text-fg-subtle">–</span>
-        ),
-    },
+    comparison,
     {
       key: 'value',
       header: 'Value',
@@ -488,7 +549,7 @@ function HistoryTable({ history }: { history: MlManagerHistoryRow[] }) {
 
   return (
     <DataTable
-      caption="The ML manager’s gameweeks, newest first: points after hits, the average manager’s points, captain, transfers, season total, rank and team value"
+      caption={`The ${shadow ? 'shadow' : 'ML'} manager’s gameweeks, newest first: points after hits, the average manager’s points, captain, transfers, total, ${shadow ? 'the ML manager’s points' : 'rank'} and team value`}
       columns={columns}
       rows={rows}
       rowKey={(r) => r.gameweek}
@@ -498,10 +559,10 @@ function HistoryTable({ history }: { history: MlManagerHistoryRow[] }) {
   );
 }
 
-function LoadingState() {
+function LoadingState({ name }: { name: string }) {
   return (
     <div role="status" className="space-y-6">
-      <span className="sr-only">Loading the ML manager…</span>
+      <span className="sr-only">Loading the {name}…</span>
       <Skeleton className="h-20 w-full rounded-lg" />
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(18rem,1fr)]">
         <Skeleton className="h-[30rem] w-full rounded-lg sm:h-[38rem]" />
@@ -540,6 +601,8 @@ interface MlManagerProps {
   onShowLatest?: () => void;
   /** A background refresh is in flight. */
   updating?: boolean;
+  /** The beta shadow manager's data (/api/ml-manager/shadow) instead of the ML manager's. */
+  shadow?: boolean;
 }
 
 /** The ML manager's season: a gameweek's team and moves (live while it's played), chips, points and rank. */
@@ -551,7 +614,9 @@ export function MlManager({
   onRetry,
   onShowLatest,
   updating = false,
+  shadow = false,
 }: MlManagerProps) {
+  const name = shadow ? 'shadow manager' : 'ML manager';
   const chipsHeadingId = useId();
   const seasonHeadingId = useId();
   const historyHeadingId = useId();
@@ -561,13 +626,17 @@ export function MlManager({
   const [now] = useState(() => Date.now());
 
   if (error) {
-    return (
+    const failed = (
       <Card>
         {isNotFoundError(error) && selectedGameweek ? (
           <EmptyState
             icon={<CalendarClock className="h-8 w-8" aria-hidden="true" />}
-            title={`No ML manager team for gameweek ${selectedGameweek}`}
-            description="The ML manager has played every gameweek since GW9, and plans the next one before its deadline."
+            title={`No ${name} team for gameweek ${selectedGameweek}`}
+            description={
+              shadow
+                ? 'The shadow manager has only played the gameweeks since it started, and plans the next one before its deadline.'
+                : 'The ML manager has played every gameweek since GW9, and plans the next one before its deadline.'
+            }
             action={
               onShowLatest && (
                 <Button variant="secondary" size="sm" onClick={onShowLatest}>
@@ -579,17 +648,29 @@ export function MlManager({
         ) : isNotFoundError(error) ? (
           <EmptyState
             icon={<CalendarClock className="h-8 w-8" aria-hidden="true" />}
-            title="The ML manager hasn’t started yet"
-            description="The ML manager starts in GW9; its first points appear after GW9 finishes."
+            title={`The ${name} hasn’t started yet`}
+            description={
+              shadow
+                ? 'Its first team appears after the next data update.'
+                : 'The ML manager starts in GW9; its first points appear after GW9 finishes.'
+            }
           />
         ) : (
-          <ErrorState title="Couldn’t load the ML manager" description={handleApiError(error)} onRetry={onRetry} />
+          <ErrorState title={`Couldn’t load the ${name}`} description={handleApiError(error)} onRetry={onRetry} />
         )}
       </Card>
     );
+    return shadow ? (
+      <div className="space-y-6">
+        <BetaNote />
+        {failed}
+      </div>
+    ) : (
+      failed
+    );
   }
 
-  if (!view) return <LoadingState />;
+  if (!view) return <LoadingState name={name} />;
 
   const gw = view.current;
   const deadlineMs = gw.deadline ? Date.parse(gw.deadline) : NaN;
@@ -606,7 +687,7 @@ export function MlManager({
   const shown: MlManagerGameweek =
     phase === 'live' ? { ...gw, status: 'scored' } : phase === gw.status ? gw : { ...gw, status: phase };
   const lineup = lineupOf(shown);
-  const isStart = gw.gameweek === view.start_gameweek;
+  const isStart = !shadow && gw.gameweek === view.start_gameweek; // the shadow manager took over a team
 
   // The live gameweek and the next plan are the two worth jumping between.
   const gameweeks = view.gameweeks ?? [];
@@ -630,8 +711,10 @@ export function MlManager({
   return (
     <div aria-busy={updating} className="space-y-8">
       <h2 className="sr-only">
-        ML manager, gameweek {gw.gameweek}: {phase === 'planned' ? 'planned team' : phase === 'locked' ? 'locked team' : phase === 'live' ? 'live points' : 'scored team'}
+        {shadow ? 'Shadow manager' : 'ML manager'}, gameweek {gw.gameweek}: {phase === 'planned' ? 'planned team' : phase === 'locked' ? 'locked team' : phase === 'live' ? 'live points' : 'scored team'}
       </h2>
+
+      {shadow && <BetaNote info={view.shadow} />}
 
       {onGameweekChange && gameweeks.length > 1 && (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
@@ -680,8 +763,8 @@ export function MlManager({
                 </Chip>
               )}
               <ShareImageButton
-                title={`ML manager, GW${gw.gameweek}`}
-                eyebrow="Team of the Week · ML manager"
+                title={`${shadow ? 'Shadow manager (beta)' : 'ML manager'}, GW${gw.gameweek}`}
+                eyebrow={`Team of the Week · ${shadow ? 'Shadow manager' : 'ML manager'}`}
                 subtitle={[
                   formationOf(lineup.xi),
                   shown.status === 'scored' && shown.result
@@ -693,15 +776,15 @@ export function MlManager({
                 ]
                   .filter(Boolean)
                   .join(' · ')}
-                fileName={`pitch-me-ml-manager-gw${gw.gameweek}`}
-                shareText={`The team the Pitch Me model runs in the FPL game, gameweek ${gw.gameweek}.`}
-                url="/team-of-the-week?mode=manager"
+                fileName={`pitch-me-${shadow ? 'shadow' : 'ml'}-manager-gw${gw.gameweek}`}
+                shareText={`The team the Pitch Me model${shadow ? '’s test version' : ''} runs in the FPL game, gameweek ${gw.gameweek}.`}
+                url={`/team-of-the-week?mode=${shadow ? 'shadow' : 'manager'}`}
               >
-                <ManagerPitch gw={shown} lineup={lineup} phase={phase} />
+                <ManagerPitch gw={shown} lineup={lineup} phase={phase} name={name} />
               </ShareImageButton>
             </div>
           </div>
-          <ManagerPitch gw={shown} lineup={lineup} phase={phase} />
+          <ManagerPitch gw={shown} lineup={lineup} phase={phase} name={name} />
         </div>
 
         <aside className="space-y-4">
@@ -748,7 +831,7 @@ export function MlManager({
           as="h2"
           size="md"
           id={seasonHeadingId}
-          title="Season so far"
+          title={shadow ? 'So far' : 'Season so far'}
           subtitle={`Every gameweek since GW${view.start_gameweek}, scored like any manager’s, hits included`}
           className="mb-0"
         />
@@ -769,14 +852,17 @@ export function MlManager({
 
       <section aria-labelledby={historyHeadingId}>
         <SectionHeading as="h2" size="md" id={historyHeadingId} title="Gameweek history" subtitle="Newest first" />
-        <HistoryTable history={view.history} />
+        <HistoryTable history={view.history} shadow={view.shadow} />
       </section>
 
       <p className="text-data text-fg-subtle">
-        Picked and managed by the Pitch Me model ({view.model}) under the game’s rules since GW{view.start_gameweek}: a{' '}
+        Picked and managed by the Pitch Me model ({view.model}){shadow && ' and skilled managers’ teams'} under the game’s
+        rules since GW{view.start_gameweek}: a{' '}
         {money(view.rules.budget)} budget, at most 3 players per club, up to {view.rules.max_free_transfers} free transfers
-        banked, {view.rules.hit_cost} points for each extra transfer, and the usual chips. Its rank is among the managers who
-        also started in GW{view.start_gameweek}.
+        banked, {view.rules.hit_cost} points for each extra transfer, and the usual chips.{' '}
+        {shadow
+          ? 'One team’s results are noisy, so it takes many gameweeks to tell skill from luck.'
+          : `Its rank is among the managers who also started in GW${view.start_gameweek}.`}
       </p>
     </div>
   );

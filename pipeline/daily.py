@@ -18,7 +18,9 @@ Steps:
      finished gameweeks and rank them among the managers who started in GW9, plan the next
      gameweek from projections.csv)
   6. POST /api/admin/reload so the running API rebuilds its caches without a restart
-  7. Ping HEALTHCHECK_URL (e.g. healthchecks.io) on success, HEALTHCHECK_URL/fail on failure,
+  7. pipeline.shadow_manager: the shadow ML manager, which also follows skilled managers' teams (an
+     beta: last, so it delays nothing, and its failures are only logged)
+  8. Ping HEALTHCHECK_URL (e.g. healthchecks.io) on success, HEALTHCHECK_URL/fail on failure,
      so a silent failure turns into an email. Failures the steps report instead of raising count
      too (run_problems): an ML manager step that failed, a plan the rules rejected or whose solve
      stopped at its time limit, no plan for the next deadline or a captain who is out, an unsaved
@@ -264,6 +266,15 @@ def run_daily(live_dir: str = LIVE_DATA_DIR, force: bool = False, retrain: bool 
         logger.warning("Goal events step failed: %s", exc)
 
     summary["backend_reload"] = _reload_backend()
+
+    # A beta beside the ML manager: it can't fail the run, and it comes after the reload so the rest
+    # of the site doesn't wait for it
+    try:
+        from pipeline.shadow_manager import run as run_shadow_manager
+        summary["shadow_manager"] = run_shadow_manager(live_dir)
+    except Exception as exc:
+        summary["shadow_manager"] = f"failed: {exc}"
+        logger.warning("Shadow ML manager step failed: %s", exc)
     summary["seconds"] = round(time.time() - started, 1)
     problems = run_problems(summary)
     if problems:

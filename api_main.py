@@ -3163,6 +3163,19 @@ def ml_manager_endpoint(gameweek: Optional[int] = Query(None, ge=1, le=38)):
         raise HTTPException(status_code=404, detail=str(exc) or "The ML manager hasn't started yet")
 
 
+@app.get("/api/ml-manager/shadow")
+def shadow_manager_endpoint(gameweek: Optional[int] = Query(None, ge=1, le=38)):
+    """BETA: the shadow manager, which plays like the ML manager but also follows what skilled FPL
+    managers own; the ML manager's payload plus `shadow`, their points since it started (logic in
+    services/shadow_manager.py). 404 until it has started, and for a gameweek it has no team for."""
+    from services import shadow_manager
+
+    try:
+        return shadow_manager.get_shadow_view(photo_for=_photo_for, live=_live_points(), gameweek=gameweek)
+    except season_service.NotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc) or "The shadow manager hasn't started yet")
+
+
 @app.get("/api/clubs")
 def clubs(season: str = Query(CURRENT_SEASON, max_length=16), conn=Depends(get_neo4j_conn)):
     """The clubs with players in a season, A-Z, for the tables' club filters."""

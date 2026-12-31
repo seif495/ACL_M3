@@ -941,6 +941,8 @@ export interface MlManagerSquadPlayer extends MlManagerPlayerRef {
   vice_captain: boolean;
   /** This gameweek's opponents, when the backend sends them (several in a double gameweek). */
   opponents?: Array<{ team: string; home: boolean }>;
+  /** Shadow manager only: the share (0..1) of the skilled managers who owned him at the last deadline. */
+  skilled_share?: number | null;
 }
 
 export interface MlManagerResultPlayer {
@@ -1122,6 +1124,25 @@ export interface MlManagerView {
   next_deadline: string | null;
   /** The replayed state after the last locked/scored gameweek (before any planned one). */
   state?: { gameweek: number | null; next_gameweek: number; bank: number; free_transfers: number; team_value: number };
+  /** Set for the shadow manager (/api/ml-manager/shadow), a beta that may be merged into the ML manager. */
+  shadow?: ShadowManagerInfo;
+}
+
+export interface ShadowManagerInfo {
+  beta: boolean;
+  /** Its first gameweek of its own; before it, its team was the ML manager's. */
+  since: number;
+  /** How many skilled managers' teams the gameweek's plan was based on; null when none were available. */
+  managers: number | null;
+  /** The gameweek whose teams those were. */
+  ownership_gameweek: number | null;
+  /** Net points of both managers over the gameweeks scored since then. */
+  versus: {
+    gameweeks: Array<{ gameweek: number; ml_manager: number; shadow: number }>;
+    ml_manager: number;
+    shadow: number;
+    difference: number;
+  };
 }
 
 // --- Model insights: SHAP and LIME explanations of the points model's (v4) next-gameweek predictions.
@@ -1683,6 +1704,14 @@ export const apiService = {
    */
   async getMlManager(gameweek?: number): Promise<MlManagerView> {
     const { data } = await api.get<MlManagerView>('/api/ml-manager', {
+      params: gameweek ? { gameweek } : undefined,
+    });
+    return data;
+  },
+
+  /** BETA: the shadow manager's season, in the ML manager's shape plus `shadow`. 404 until it has started. */
+  async getShadowManager(gameweek?: number): Promise<MlManagerView> {
+    const { data } = await api.get<MlManagerView>('/api/ml-manager/shadow', {
       params: gameweek ? { gameweek } : undefined,
     });
     return data;

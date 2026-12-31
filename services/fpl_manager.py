@@ -1094,7 +1094,8 @@ def provisional_result(entry: Dict[str, Any], season: str, previous_total: int,
 def get_manager_view(season: str = CURRENT_SEASON, photo_for: Optional[ss.PhotoFn] = None,
                      now: Optional[datetime] = None,
                      live: Optional[Callable[[int], Optional[Dict[str, Any]]]] = None,
-                     gameweek: Optional[int] = None) -> Dict[str, Any]:
+                     gameweek: Optional[int] = None, folder: Optional[str] = None,
+                     since: Optional[int] = None) -> Dict[str, Any]:
     """The /api/ml-manager payload: one gameweek's entry (`current`), chips, history, totals and
     the list of gameweeks. NotFoundError until the first entry exists, and for a `gameweek` the
     manager has no entry for. Players get a `photo` like the other team-of-the-week payloads.
@@ -1106,14 +1107,27 @@ def get_manager_view(season: str = CURRENT_SEASON, photo_for: Optional[ss.PhotoF
     A locked gameweek the pipeline hasn't scored yet gets a provisional `result`
     (provisional_result: with `live`, from FPL's live points, `result.live` saying when they
     were fetched); the entry stays locked, and the pipeline scores it once FPL has checked
-    the gameweek."""
-    live_dir = ss.live_dir()
+    the gameweek.
+
+    folder, since: another team's files, and the first gameweek to show of them (the shadow
+    manager, services/shadow_manager.py); points and totals then count from `since`."""
+    live_dir = folder or ss.live_dir()
     entries = _cached_entries(live_dir, season)
     if not entries:
         raise ss.NotFoundError("The ML manager hasn't picked its first squad yet")
     rules = load_rules(live_dir, season)
     start = ML_MANAGER_START_GW if season == ML_MANAGER_SEASON else int(entries[0]["gameweek"])
     state = replay(entries, rules, season, start)
+    if since is not None:
+        start, entries = since, [e for e in entries if int(e["gameweek"]) >= since]
+        if not entries:
+            raise ss.NotFoundError(f"No team since gameweek {since} yet")
+        shown_rows, total = [], 0
+        for h in state["history"]:
+            if int(h["gameweek"]) >= since:
+                total += int(h["points"])
+                shown_rows.append({**h, "total": total})
+        state.update(history=shown_rows, totals=_totals(shown_rows))
     by_gw = {int(e["gameweek"]): e for e in entries}
     default = default_gameweek(entries, now)
     shown = default if gameweek is None else int(gameweek)

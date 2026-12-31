@@ -36,6 +36,7 @@ const SITE_TERMS: Entry[] = [
   { id: 'projections', term: 'The 4-week projections', body: "Beyond the next gameweek, the site projects the following three. They reuse the same player state as at the deadline with those gameweeks' fixtures, and the chance of playing fades the further ahead you look. They are less accurate than the next-gameweek numbers, so later weeks count for less in plans." },
   { id: 'ensemble', term: 'The ensemble', body: 'The live model is the average of 5 XGBoost models trained with different random seeds. Averaging them smooths out the quirks of any single one.' },
   { id: 'ml-manager', term: 'ML manager', body: 'A season-long FPL team run by the Pitch Me model under the real rules, from gameweek 9 of 2026-27. It plans transfers and chips ahead, locks each team at the deadline and is ranked against managers who started that week.' },
+  { id: 'shadow-manager', term: 'Shadow manager (beta)', body: 'A test version of the ML manager, from gameweek 19 of 2026-27. It plays the same way but also favours players that skilled FPL managers own, meaning people with at least two top-100,000 finishes in the last five seasons. If it keeps scoring more, it may be merged into the original ML manager later.' },
   { id: 'my-team', term: 'My team', body: "Enter your FPL team ID to see your squad with the model's predictions and a suggested transfer plan. Nothing is stored on the site; your ID stays in your browser." },
 ];
 

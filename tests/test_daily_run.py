@@ -142,3 +142,26 @@ def test_weekly_retrain_can_be_turned_off(monkeypatch):
     monkeypatch.delenv("WEEKLY_RETRAIN")
     daily.run_daily("x")
     assert trained == [True, False]
+
+
+def test_the_shadow_manager_runs_last_and_cannot_fail_the_run(monkeypatch):
+    """The beta shadow manager comes after the site's reload, and a crash in it is no problem to alert on."""
+    order = []
+    monkeypatch.setattr(daily, "refresh_current_season", lambda live_dir, full: {"refreshed": False})
+    monkeypatch.setattr(daily, "_run_retrain", lambda force: {})
+    monkeypatch.setattr(daily, "_reload_backend", lambda: order.append("reload") or "ok")
+    monkeypatch.setattr("pipeline.predict_next_gw.predict_next_gameweek", lambda *a, **k: {})
+    monkeypatch.setattr("pipeline.goal_events.run", lambda *a, **k: {})
+    monkeypatch.setattr("pipeline.ml_manager.run", lambda *a, **k: order.append("ml_manager") or {})
+
+    def crash(live_dir):
+        order.append("shadow")
+        raise RuntimeError("FPL is down")
+
+    monkeypatch.setattr("pipeline.shadow_manager.run", crash)
+    summary = daily.run_daily("x")
+    assert order == ["ml_manager", "reload", "shadow"]
+    assert summary["shadow_manager"] == "failed: FPL is down"
+    with_it = daily.run_problems(summary)
+    summary.pop("shadow_manager")
+    assert with_it == daily.run_problems(summary)
